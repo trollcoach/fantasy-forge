@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   package:
@@ -26,6 +26,17 @@ jobs:
       - name: Locate module
         run: |
           test -f build/fantasy-forge/module.json
+      - name: Sync extracted source into repository
+        run: |
+          rm -rf module-source
+          cp -R build/fantasy-forge module-source
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add module-source
+          if ! git diff --cached --quiet; then
+            git commit -m "Add extracted Fantasy Forge module sources"
+            git push
+          fi
       - name: Validate manifest
         run: |
           node -e "const m=require('./build/fantasy-forge/module.json'); if(!m.id || !m.version) process.exit(1); console.log(m.id+' '+m.version)"
