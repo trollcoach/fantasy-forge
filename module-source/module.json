@@ -1,0 +1,30 @@
+{
+  "id": "fantasy-forge",
+  "title": "Fantasy Forge",
+  "description": "Material-first forge workflow with material-specific shared exploration grids for Foundry VTT v14.",
+  "version": "0.2.1",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14.371"
+  },
+  "authors": [
+    {
+      "name": "OpenAI"
+    }
+  ],
+  "esmodules": [
+    "scripts/main.js"
+  ],
+  "styles": [
+    "styles/forge.css"
+  ],
+  "languages": [
+    {
+      "lang": "ru",
+      "name": "Русский",
+      "path": "lang/ru.json"
+    }
+  ],
+  "license": "MIT",
+  "socket": true
+}

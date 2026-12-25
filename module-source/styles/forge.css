@@ -1,0 +1,15 @@
+.fantasy-forge .window-content { padding: 8px; overflow: hidden; }
+.forge-grid-shell { display:flex; flex-direction:column; gap:8px; height:100%; min-height:0; }
+.forge-grid-toolbar { display:flex; flex-direction:column; gap:6px; flex:0 0 auto; }
+.forge-grid-title, .forge-grid-nav { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+.forge-grid-title span, .forge-grid-help { opacity:.75; font-size:.85em; }
+.forge-grid-nav button { min-width:32px; }
+#forge-zoom-value { min-width:48px; text-align:center; font-variant-numeric:tabular-nums; }
+.forge-grid-canvas-wrap { flex:1; min-height:0; min-width:0; display:flex; overflow:hidden; }
+#forge-grid-canvas { width:100%; height:100%; image-rendering:pixelated; cursor:grab; border:1px solid var(--color-border-light-2); touch-action:none; }
+#forge-grid-canvas:active { cursor:grabbing; }
+
+.forge-grid-selection { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:6px 8px; border:1px solid var(--color-border-light-2); border-radius:5px; }
+.forge-grid-selection label { display:flex; align-items:center; gap:7px; font-weight:600; }
+.forge-grid-selection select { min-width:125px; }
+#forge-selection-summary { opacity:.85; margin-left:auto; }

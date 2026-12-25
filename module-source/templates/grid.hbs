@@ -1,0 +1,31 @@
+<section class="forge-grid-shell">
+  <header class="forge-grid-toolbar">
+    <div class="forge-grid-title">
+      <strong>Кузница — исследование материала</strong>
+      <span id="forge-opened-count">Раскрыто клеток: {{openedCount}}</span>
+    </div>
+    <div class="forge-grid-selection">
+      <label>1. Материал
+        <select id="forge-material-select">
+          {{#each materials}}<option value="{{id}}">{{label}}</option>{{/each}}
+        </select>
+      </label>
+      <label>2. Тип предмета
+        <select id="forge-item-select">
+          {{#each itemTypes}}<option value="{{id}}">{{label}}</option>{{/each}}
+        </select>
+      </label>
+      <strong id="forge-selection-summary"></strong>
+    </div>
+    <div class="forge-grid-nav">
+      <span class="forge-grid-help">Колесо мыши — масштаб · зажми ЛКМ и двигай — перемещение</span>
+      <button type="button" data-action="zoom-out" title="Отдалить">−</button>
+      <span id="forge-zoom-value">100%</span>
+      <button type="button" data-action="zoom-in" title="Приблизить">+</button>
+      <button type="button" data-action="zoom-reset" title="Сброс масштаба и позиции">Сброс</button>
+    </div>
+  </header>
+  <div class="forge-grid-canvas-wrap">
+    <canvas id="forge-grid-canvas" aria-label="Сетка кузницы"></canvas>
+  </div>
+</section>
