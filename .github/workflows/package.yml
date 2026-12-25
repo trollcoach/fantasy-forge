@@ -1,0 +1,39 @@
+name: Package Fantasy Forge
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '.github/workflows/package.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Locate module
+        run: |
+          test -f module.json || test -f fantasy-forge/module.json
+      - name: Validate manifest
+        run: |
+          if [ -f module.json ]; then MANIFEST=module.json; else MANIFEST=fantasy-forge/module.json; fi
+          node -e "const m=require('./$MANIFEST'); if(!m.id || !m.version) process.exit(1); console.log(m.id+' '+m.version)"
+      - name: Package module directory
+        run: |
+          if [ -f module.json ]; then
+            zip -r fantasy-forge-module.zip . -x '.git/*' '.github/*' 'fantasy-forge-module.zip'
+          else
+            zip -r fantasy-forge-module.zip fantasy-forge
+          fi
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: fantasy-forge-module
+          path: fantasy-forge-module.zip
+          retention-days: 30
