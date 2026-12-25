@@ -32,6 +32,12 @@ jobs:
         run: |
           mkdir -p build/fantasy-forge
           cp -R module-source/. build/fantasy-forge/
+          VERSION=$(node -p "require('./module-source/module.json').version")
+          TAG="v${VERSION}"
+          jq --arg manifest "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/module.json" \
+             --arg download "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/fantasy-forge-module.zip" \
+             '.manifest=$manifest | .download=$download' build/fantasy-forge/module.json > build/fantasy-forge/module.json.tmp
+          mv build/fantasy-forge/module.json.tmp build/fantasy-forge/module.json
           cd build
           zip -r ../fantasy-forge-module.zip fantasy-forge
 
