@@ -3,7 +3,6 @@ name: Package and Release Fantasy Forge
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -16,24 +15,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate module source
+      - name: Validate module source and read version
+        id: version
         run: |
           test -f module-source/module.json
-          node -e "const m=require('./module-source/module.json'); if(m.id !== 'fantasy-forge' || !m.version) process.exit(1); console.log('Module '+m.id+' version '+m.version)"
-
-      - name: Verify tag matches manifest version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
           VERSION=$(node -p "require('./module-source/module.json').version")
-          TAG="${GITHUB_REF_NAME#v}"
-          test "$VERSION" = "$TAG" || { echo "Tag $TAG does not match manifest version $VERSION"; exit 1; }
+          ID=$(node -p "require('./module-source/module.json').id")
+          test "$ID" = "fantasy-forge"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Module $ID version $VERSION"
 
       - name: Package module
         run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          TAG="v${VERSION}"
           mkdir -p build/fantasy-forge
           cp -R module-source/. build/fantasy-forge/
-          VERSION=$(node -p "require('./module-source/module.json').version")
-          TAG="v${VERSION}"
           jq --arg manifest "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/module.json" \
              --arg download "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/fantasy-forge-module.zip" \
              '.manifest=$manifest | .download=$download' build/fantasy-forge/module.json > build/fantasy-forge/module.json.tmp
@@ -42,25 +39,25 @@ jobs:
           zip -r ../fantasy-forge-module.zip fantasy-forge
 
       - name: Prepare release manifest
-        if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${{ steps.version.outputs.version }}"
+          TAG="v${VERSION}"
           jq --arg manifest "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/module.json" \
-             --arg download "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/fantasy-forge-module.zip" \
+             --arg download "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/fantasy-forge-module.zip" \
              '.manifest=$manifest | .download=$download' module-source/module.json > module.json
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release automatically
         uses: softprops/action-gh-release@v2
         with:
-          name: Fantasy Forge v${{ github.ref_name }}
+          tag_name: v${{ steps.version.outputs.version }}
+          target_commitish: main
+          name: Fantasy Forge v${{ steps.version.outputs.version }}
           generate_release_notes: true
           files: |
             fantasy-forge-module.zip
             module.json
 
-      - name: Upload build artifact (main branch)
-        if: github.ref == 'refs/heads/main'
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: fantasy-forge-module
