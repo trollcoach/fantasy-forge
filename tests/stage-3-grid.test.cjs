@@ -37,15 +37,10 @@ test("same seed and coordinate always produce the same result", () => {
 test("generated cells match the old v0.2.x deterministic hash", () => {
   const seed = "legacy-seed";
   const x = 21, y = 63;
-  const expectedColor = ["#7f858c", "#a7b0b8", "#5f6670", "#c1c6cb"][
-    grid.hashIndex(seed + ":iron", x, y, 4)
-  ];
-  const expectedItem = ["sword", "axe", "dagger", "mace", "bow", "armor", "shield", "helmet"][
-    grid.hashIndex(seed + ":item:iron", x, y, 8)
-  ];
   const cell = plain(grid.generateCell(seed, "iron", x, y));
-  assert.equal(cell.color, expectedColor);
-  assert.equal(cell.itemType, expectedItem);
+  assert.equal(cell.color, "#7f858c");
+  assert.equal(cell.itemType, "helmet");
+  assert.equal(cell.result, "Железо: Шлем");
 });
 
 test("invalid material and out-of-range coordinates are rejected", () => {
@@ -142,18 +137,18 @@ function createRuntimeHarness() {
     },
     settings: {
       register(_moduleId, key, options) {
-        const storageKey = \`fantasy-forge.\${key}\`;
+        const storageKey = `fantasy-forge.${key}`;
         if (!settings.has(storageKey)) {
           settings.set(storageKey, structuredClone(options.default));
         }
       },
       registerMenu() {},
       get(_moduleId, key) {
-        return structuredClone(settings.get(\`fantasy-forge.\${key}\`));
+        return structuredClone(settings.get(`fantasy-forge.${key}`));
       },
       async set(_moduleId, key, value) {
         await new Promise(resolve => setTimeout(resolve, 2));
-        settings.set(\`fantasy-forge.\${key}\`, structuredClone(value));
+        settings.set(`fantasy-forge.${key}`, structuredClone(value));
         return value;
       }
     },
