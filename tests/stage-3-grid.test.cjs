@@ -65,7 +65,7 @@ test("legacy full grid migrates to sparse manual overrides", () => {
   };
   const migrated = plain(grid.normalizePrivateMap(legacy, "legacy-seed"));
   assert.deepEqual(Object.keys(migrated.overridesByMaterial.iron), ["3,4"]);
-  assert.equal(migrated.schemaVersion, 3);
+  assert.equal(migrated.schemaVersion, 4);
   assert.equal(migrated.seed, "legacy-seed");
   assert.equal(grid.getCellFromPrivateMap(migrated, "iron", 3, 4).result, "Custom");
   assert.deepEqual(
@@ -970,7 +970,7 @@ test("brush colour choices include only palette indices present on the generated
   }, "used-colour-index-seed");
   const used = grid.getUsedPaletteIndices(map, "iron");
   assert.ok(used.length >= 1 && used.length <= 4);
-  assert.deepEqual(used, [...new Set(used)].sort((a, b) => a - b));
+  assert.deepEqual(plain(used), [...new Set(used)].sort((a, b) => a - b));
   for (const index of used) {
     let found = false;
     for (let y = 0; y < 100 && !found; y++) {
