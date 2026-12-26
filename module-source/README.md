@@ -71,3 +71,14 @@ To keep the Foundry interface responsive with very large palettes, the GM editor
 ## Per-material reveal reset
 
 The seed-generation and pattern-library reset checkbox is scoped to the currently selected material. Replacing an iron pattern does not clear opened cells in steel, silver or mithril. When checked, only the selected material's public discoveries are reset; when unchecked, the old discovered cells are retained.
+
+## v0.2.14 — brush reset, palette selection and immediate reveal rendering
+
+- Generating a grid with a changed seed, terrain settings or palette clears manual brush overrides for that material. Other materials and their private brush edits remain untouched.
+- If public discoveries are kept while the material grid changes, their coordinates remain open but their displayed cell results are recalculated from the new hidden grid. The reset checkbox still closes those discoveries instead.
+- Applying a named pattern also refreshes already-open public results against the selected pattern; brush overrides intentionally stored inside that saved pattern are restored as part of the pattern.
+- The GM can rename the palette label shown in the editor (for example, replace “Цвет” with “Руда” or another short label). The label is saved per material and included in saved patterns.
+- The brush colour control is now a paginated popup containing only palette indices that actually occur in the current 100×100 material grid. It remains lightweight even with large palettes.
+- Normal reveal updates repaint only changed cells and their borders. Full canvas rendering remains for panning, zooming, resets and bulk state changes.
+- Regression tests cover override clearing, per-material isolation, label persistence, opened-cell refresh and actual palette-colour discovery.
+

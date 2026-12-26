@@ -65,7 +65,7 @@ test("legacy full grid migrates to sparse manual overrides", () => {
   };
   const migrated = plain(grid.normalizePrivateMap(legacy, "legacy-seed"));
   assert.deepEqual(Object.keys(migrated.overridesByMaterial.iron), ["3,4"]);
-  assert.equal(migrated.schemaVersion, 3);
+  assert.equal(migrated.schemaVersion, 4);
   assert.equal(migrated.seed, "legacy-seed");
   assert.equal(grid.getCellFromPrivateMap(migrated, "iron", 3, 4).result, "Custom");
   assert.deepEqual(
@@ -871,4 +871,114 @@ test("10,000-color generation returns a valid highest-range color index", () => 
   assert.ok(Number.isInteger(cell.colorIndex));
   assert.ok(cell.colorIndex >= 0 && cell.colorIndex < count);
   assert.equal(cell.color, palette[cell.colorIndex]);
+});
+
+
+test("custom colour labels are normalized and default safely for legacy maps", () => {
+  assert.equal(grid.normalizeColorLabel(" Руда   железа "), "Руда железа");
+  assert.equal(grid.normalizeColorLabel(""), "Цвет");
+  assert.equal(grid.normalizeColorLabel("x".repeat(80)).length, 32);
+  const legacy = grid.normalizePrivateMap({ seed: "legacy-label-seed" }, "legacy-label-seed");
+  assert.equal(grid.getMaterialColorLabel(legacy, "iron"), "Цвет");
+});
+
+test("a new seed clears manual brush overrides for the selected material only", () => {
+  const palette = grid.normalizeMaterialPalette("iron", null, 4);
+  const starting = grid.normalizePrivateMap({
+    seedByMaterial: { iron: "old-seed", steel: "steel-seed" },
+    generationByMaterial: {
+      iron: { profile: "classic", colorCount: 4 },
+      steel: { profile: "soft", colorCount: 4 }
+    },
+    paletteByMaterial: { iron: palette, steel: grid.normalizeMaterialPalette("steel", null, 4) },
+    overridesByMaterial: {
+      iron: { "4,5": { x: 4, y: 5, color: "#ff0000", colorIndex: 2, result: "Brush mark", itemType: "sword", manual: true } },
+      steel: { "2,3": { x: 2, y: 3, color: "#00ff00", colorIndex: 1, result: "Steel mark", itemType: "axe", manual: true } }
+    }
+  }, "fallback");
+  const replaced = grid.replaceMaterialGrid(starting, "iron", {
+    seed: "new-seed",
+    generation: { profile: "classic", colorCount: 4 },
+    palette,
+    colorLabel: "Руда"
+  });
+  assert.equal(replaced.changed, true);
+  assert.deepEqual(plain(replaced.map.overridesByMaterial.iron), {});
+  assert.equal(replaced.map.overridesByMaterial.steel["2,3"].result, "Steel mark");
+  assert.equal(grid.getMaterialSeed(replaced.map, "iron"), "new-seed");
+  assert.equal(grid.getMaterialColorLabel(replaced.map, "iron"), "Руда");
+});
+
+test("manual brush overrides are also cleared when generation settings or palette changes", () => {
+  const palette = grid.normalizeMaterialPalette("iron", null, 4);
+  const withBrush = grid.normalizePrivateMap({
+    seed: "same-seed",
+    generation: { profile: "classic", colorCount: 4 },
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: {
+      iron: { "10,10": { x: 10, y: 10, color: "#ff0000", colorIndex: 1, result: "Painted", itemType: "sword", manual: true } }
+    }
+  }, "same-seed");
+  const changedSettings = grid.replaceMaterialGrid(withBrush, "iron", {
+    seed: "same-seed",
+    generation: { profile: "rugged", colorCount: 4 },
+    palette,
+    colorLabel: "Цвет"
+  });
+  assert.equal(changedSettings.changed, true);
+  assert.deepEqual(plain(changedSettings.map.overridesByMaterial.iron), {});
+
+  const preserved = grid.replaceMaterialGrid(withBrush, "iron", {
+    seed: "same-seed",
+    generation: { profile: "classic", colorCount: 4 },
+    palette,
+    colorLabel: "Оттенок"
+  });
+  assert.equal(preserved.changed, false);
+  assert.equal(preserved.map.overridesByMaterial.iron["10,10"].result, "Painted");
+  assert.equal(grid.getMaterialColorLabel(preserved.map, "iron"), "Оттенок");
+});
+
+test("applying a new grid refreshes already revealed cell results to the new seed", () => {
+  const oldMap = grid.normalizePrivateMap({ seed: "old-map-seed" }, "old-map-seed");
+  const nextMap = grid.replaceMaterialGrid(oldMap, "iron", {
+    seed: "new-map-seed",
+    generation: { profile: "classic", colorCount: 4 },
+    palette: grid.normalizeMaterialPalette("iron", null, 4)
+  }).map;
+  const openedByMaterial = { iron: {} };
+  for (let x = 0; x < 12; x++) {
+    const cell = grid.getCellFromPrivateMap(oldMap, "iron", x, 20);
+    openedByMaterial.iron[x + ",20"] = cell;
+  }
+  const oldState = grid.sanitizePublicState({ revision: 25, openedByMaterial });
+  const updated = plain(grid.rebuildOpenedCellsForMaterial(oldState, nextMap, "iron"));
+  assert.equal(Object.keys(updated.openedByMaterial.iron).length, 12);
+  for (let x = 0; x < 12; x++) {
+    assert.deepEqual(
+      plain(updated.openedByMaterial.iron[x + ",20"]),
+      plain(grid.getCellFromPrivateMap(nextMap, "iron", x, 20))
+    );
+  }
+  assert.equal(updated.revision, 26);
+});
+
+test("brush colour choices include only palette indices present on the generated grid", () => {
+  const map = grid.normalizePrivateMap({
+    seed: "used-colour-index-seed",
+    generation: { profile: "classic", colorCount: 4 }
+  }, "used-colour-index-seed");
+  const used = grid.getUsedPaletteIndices(map, "iron");
+  assert.ok(used.length >= 1 && used.length <= 4);
+  assert.deepEqual(plain(used), [...new Set(used)].sort((a, b) => a - b));
+  for (const index of used) {
+    let found = false;
+    for (let y = 0; y < 100 && !found; y++) {
+      for (let x = 0; x < 100; x++) {
+        const cell = grid.getCellFromPrivateMap(map, "iron", x, y);
+        if (cell.colorIndex === index) { found = true; break; }
+      }
+    }
+    assert.ok(found, "each listed color must exist on the grid");
+  }
 });

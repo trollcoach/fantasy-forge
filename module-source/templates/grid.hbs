@@ -73,6 +73,10 @@
                   <span>Количество цветов (2–10 000)</span>
                   <input id="forge-color-count" type="number" min="2" max="10000" step="1" value="4">
                 </label>
+                <label class="forge-generation-field forge-color-label-field">
+                  <span>Название для «Цвет»</span>
+                  <input id="forge-color-label" type="text" maxlength="32" value="Цвет" placeholder="Например: Оттенок">
+                </label>
                 <div class="forge-palette-editor">
                   <strong>Палитра материала</strong>
                   <div class="forge-palette-pagination">
@@ -104,8 +108,20 @@
               <button id="forge-open-grid-btn" type="button">Показать всю сетку GM</button>
               <button id="forge-brush-mode-btn" type="button">Кисть ВЫКЛ</button>
               <label>Размер кисти <input id="forge-brush-size" type="number" min="1" max="15" step="1" value="1"></label>
-              <label>Индекс цвета <input id="forge-brush-color-index" type="number" min="0" max="3" step="1" value="0"></label>
-              <span id="forge-brush-color-preview" class="forge-brush-color-preview" aria-live="polite"></span>
+              <div class="forge-brush-color-picker">
+                <label class="forge-brush-color-picker-label">Цвет кисти</label>
+                <button id="forge-brush-color-index" class="forge-brush-color-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+                  Выбрать цвет
+                </button>
+                <div id="forge-brush-color-picker-panel" class="forge-brush-color-picker-panel" role="listbox" aria-label="Цвета, присутствующие на сетке" hidden>
+                  <div id="forge-brush-color-options" class="forge-brush-color-options"></div>
+                  <div class="forge-brush-color-picker-footer">
+                    <button id="forge-brush-color-page-prev" type="button" aria-label="Предыдущие цвета">‹</button>
+                    <span id="forge-brush-color-page-label">Цвета сетки</span>
+                    <button id="forge-brush-color-page-next" type="button" aria-label="Следующие цвета">›</button>
+                  </div>
+                </div>
+              </div>
             </div>
             <p class="forge-editor-help">Полная скрытая сетка видна только активному GM. Включи её, затем кисть. Игроки увидят правку только в клетках, которые уже были открыты.</p>
           </details>
