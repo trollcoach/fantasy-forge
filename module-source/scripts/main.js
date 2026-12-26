@@ -1,6 +1,7 @@
 const MODULE_ID = "fantasy-forge";
 const SOCKET = `module.${MODULE_ID}`;
 const STATE_KEY = "sharedGridState";
+const PRIVATE_SEED_KEY = "gmPrivateGridSeed";
 const GRID_SIZE = 100;
 const MATERIALS = [
   { id: "iron", label: "Железо", palette: ["#7f858c","#a7b0b8","#5f6670","#c1c6cb"] },
@@ -22,7 +23,16 @@ Hooks.once("init", () => {
     scope: "world",
     config: false,
     type: Object,
-    default: { seed: null, opened: {}, openedByMaterial: {} }
+    default: { opened: {}, openedByMaterial: {} }
+  });
+
+  // Client-scoped setting is stored locally for the GM and is not synchronized to players.
+  game.settings.register(MODULE_ID, PRIVATE_SEED_KEY, {
+    name: "Секретный seed сетки (GM)",
+    scope: "client",
+    config: false,
+    type: String,
+    default: ""
   });
 
   game.settings.registerMenu(MODULE_ID, "openForge", {
@@ -39,7 +49,7 @@ Hooks.once("init", () => {
   // Foundry v13+ targeted queries: players request authoritative state/actions from active GM.
   CONFIG.queries[`${MODULE_ID}.getGridState`] = async () => {
     if (!game.user.isGM) throw new Error("Запрос состояния должен обрабатываться GM.");
-    return foundry.utils.deepClone(game.settings.get(MODULE_ID, STATE_KEY));
+    return publicGridState(game.settings.get(MODULE_ID, STATE_KEY));
   };
   CONFIG.queries[`${MODULE_ID}.revealCell`] = async (payload) => {
     if (!game.user.isGM) throw new Error("Раскрытие клетки должно обрабатываться GM.");
@@ -50,23 +60,27 @@ Hooks.once("init", () => {
   };
 });
 
-Hooks.once("ready", () => {
+Hooks.once("ready", async () => {
   console.info("[Fantasy Forge] ready", {version: game.version, user: game.user?.id, isGM: game.user?.isGM});
   if (game.user.isGM) {
     const current = foundry.utils.deepClone(game.settings.get(MODULE_ID, STATE_KEY));
-    if (!current.seed) {
-      current.seed = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      game.settings.set(MODULE_ID, STATE_KEY, current);
-      console.info("[Fantasy Forge] generated world seed");
+    // Migrate the formerly world-synchronized seed into GM-local storage.
+    let secretSeed = game.settings.get(MODULE_ID, PRIVATE_SEED_KEY) || current.seed;
+    if (!secretSeed) secretSeed = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    await game.settings.set(MODULE_ID, PRIVATE_SEED_KEY, secretSeed);
+    if (Object.prototype.hasOwnProperty.call(current, "seed")) {
+      delete current.seed;
+      await game.settings.set(MODULE_ID, STATE_KEY, current);
+      console.info("[Fantasy Forge] migrated seed to GM-local setting");
     }
-    ForgeGridApp.updateSharedState(current);
+    ForgeGridApp.updateSharedState(publicGridState(current));
   }
 
   game.socket.on(SOCKET, (message) => {
-    console.debug("[Fantasy Forge] socket received", message?.type, message);
+    console.debug("[Fantasy Forge] socket received", message?.type);
     if (!message || typeof message !== "object") return;
-    // Broadcast is retained as a low-latency path; player polling/query is fallback.
-    if (message.type === "grid-state") ForgeGridApp.updateSharedState(message.state);
+    // Never trust a broadcast to contain anything except already-revealed cells.
+    if (message.type === "grid-state") ForgeGridApp.updateSharedState(publicGridState(message.state));
   });
 });
 
@@ -75,12 +89,18 @@ async function handleRevealRequest(message) {
   const materialId = MATERIALS.some(m => m.id === message.material) ? message.material : MATERIALS[0].id;
   if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) {
     console.warn("[Fantasy Forge] invalid cell coordinates", {x,y});
-    return foundry.utils.deepClone(game.settings.get(MODULE_ID, STATE_KEY));
+    return publicGridState(game.settings.get(MODULE_ID, STATE_KEY));
   }
   const state = foundry.utils.deepClone(game.settings.get(MODULE_ID, STATE_KEY));
-  if (!state.seed) {
-    console.error("[Fantasy Forge] seed missing; cannot reveal");
-    return foundry.utils.deepClone(state);
+  const secretSeed = game.settings.get(MODULE_ID, PRIVATE_SEED_KEY);
+  if (!secretSeed) {
+    console.error("[Fantasy Forge] GM private seed missing; cannot reveal");
+    return publicGridState(state);
+  }
+  const requester = game.users.get(message.requester);
+  if (!requester || (!requester.isGM && !requester.active)) {
+    console.warn("[Fantasy Forge] rejected reveal request from unknown/inactive user", message.requester);
+    return publicGridState(state);
   }
   state.openedByMaterial ??= {};
   state.openedByMaterial[materialId] ??= {};
@@ -88,16 +108,23 @@ async function handleRevealRequest(message) {
   const key = `${x},${y}`;
   const palette = MATERIALS.find(m => m.id === materialId).palette;
   if (!opened[key]) {
-    const colorIndex = deterministicIndex(`${state.seed}:${materialId}`, x, y, palette.length);
+    const colorIndex = deterministicIndex(`${secretSeed}:${materialId}`, x, y, palette.length);
     opened[key] = { x, y, color: palette[colorIndex], result: `Результат ${colorIndex + 1}` };
     await game.settings.set(MODULE_ID, STATE_KEY, state);
     console.info("[Fantasy Forge] revealed and saved", {x,y,material:materialId,count:Object.keys(opened).length});
   } else {
     console.info("[Fantasy Forge] clicked revealed cell", {x,y,material:materialId});
   }
-  ForgeGridApp.updateSharedState(state);
-  game.socket.emit(SOCKET, { type: "grid-state", state });
-  return foundry.utils.deepClone(state);
+  const publicState = publicGridState(state);
+  ForgeGridApp.updateSharedState(publicState);
+  game.socket.emit(SOCKET, { type: "grid-state", state: publicState });
+  return publicState;
+}
+
+function publicGridState(state) {
+  const safe = foundry.utils.deepClone(state ?? { opened: {}, openedByMaterial: {} });
+  delete safe.seed;
+  return safe;
 }
 
 function deterministicIndex(seed, x, y, count) {
@@ -146,13 +173,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   async _prepareContext(_options) {
     if (game.user.isGM) {
-      this.constructor.sharedState = foundry.utils.deepClone(game.settings.get(MODULE_ID, STATE_KEY));
+      this.constructor.sharedState = publicGridState(game.settings.get(MODULE_ID, STATE_KEY));
     } else {
       const gm = game.users.activeGM;
       if (gm) {
         try {
           const fresh = await gm.query(`${MODULE_ID}.getGridState`, {}, { timeout: 10000 });
-          if (fresh?.seed) this.constructor.sharedState = fresh;
+          if (fresh && (fresh.openedByMaterial || fresh.opened)) this.constructor.sharedState = publicGridState(fresh);
           console.info("[Fantasy Forge] initial state fetched from GM", {
             openedCount: Object.keys(fresh?.opened ?? {}).length
           });
@@ -217,7 +244,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const currentCount = Object.keys(this.constructor.sharedState?.opened ?? {}).length;
         const freshCount = Object.keys(fresh?.opened ?? {}).length;
         // Apply only if server-side state differs, avoiding unnecessary canvas redraws.
-        if (fresh?.seed && (freshCount !== currentCount ||
+        if (fresh && (freshCount !== currentCount ||
             JSON.stringify(fresh.openedByMaterial ?? fresh.opened) !== JSON.stringify(this.constructor.sharedState?.openedByMaterial ?? this.constructor.sharedState?.opened ?? {}))) {
           console.info("[Fantasy Forge] polled updated state from GM", {currentCount, freshCount});
           this.constructor.updateSharedState(fresh);
@@ -361,7 +388,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         }
         gm.query(`${MODULE_ID}.revealCell`, {x, y, material: request.material, requester: game.user.id}, {timeout: 15000})
           .then((fresh) => {
-            if (fresh?.seed) {
+            if (fresh && (fresh.openedByMaterial || fresh.opened)) {
               console.info("[Fantasy Forge] GM query acknowledged reveal", {
                 x, y, openedCount: Object.keys(fresh.opened ?? {}).length
               });
