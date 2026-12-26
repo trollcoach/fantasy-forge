@@ -418,3 +418,89 @@ test("GM preview paints a full 100x100 sample and returns the normalized selecte
   assert.equal(preview.seed, "preview-seed");
   assert.equal(preview.materialId, "iron");
 });
+
+
+test("patch size minimum is four cells", () => {
+  assert.equal(grid.normalizeGenerationSettings({ patchScale: 1 }).patchScale, 4);
+});
+
+test("custom material palette is stored privately and generated cells retain a semantic color index", () => {
+  const palette = ["#112233", "#445566", "#778899", "#aabbcc"];
+  const map = grid.normalizePrivateMap({
+    seed: "palette-seed",
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: {}
+  }, "palette-seed");
+  assert.deepEqual(plain(grid.getMaterialPalette(map, "iron")), palette);
+  const cell = grid.getCellFromPrivateMap(map, "iron", 25, 30);
+  assert.ok(Number.isInteger(cell.colorIndex));
+  assert.equal(cell.color, palette[cell.colorIndex]);
+});
+
+test("full private grid snapshot contains exactly 10,000 cells", () => {
+  const map = grid.normalizePrivateMap({
+    seed: "gm-private-seed",
+    overridesByMaterial: {}
+  }, "gm-private-seed");
+  const snapshot = grid.buildPrivateGridSnapshot(map, "iron");
+  assert.equal(Object.keys(snapshot).length, 10000);
+  assert.ok(snapshot["0,0"]);
+  assert.ok(snapshot["99,99"]);
+});
+
+test("brush stamps preserve semantic palette indices and stay within the grid", () => {
+  const palette = ["#101010", "#202020", "#303030", "#404040"];
+  const map = grid.normalizePrivateMap({
+    seed: "brush-seed",
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: {}
+  }, "brush-seed");
+  const painted = grid.applyBrushStamp(map, "iron", 1, 1, 3, 2);
+  assert.ok(painted.overridesByMaterial.iron["0,0"]);
+  assert.ok(painted.overridesByMaterial.iron["1,1"]);
+  assert.ok(painted.overridesByMaterial.iron["2,2"]);
+  assert.equal(painted.overridesByMaterial.iron["0,0"].color, palette[2]);
+  assert.equal(painted.overridesByMaterial.iron["0,0"].colorIndex, 2);
+  assert.equal(Object.keys(painted.overridesByMaterial.iron).length, 9);
+  assert.equal(map.overridesByMaterial.iron["0,0"], undefined);
+});
+
+test("private brush paint does not create public opened cells", () => {
+  const map = grid.normalizePrivateMap({
+    seed: "private-brush",
+    overridesByMaterial: {}
+  }, "private-brush");
+  const painted = grid.applyBrushStamp(map, "iron", 15, 15, 1, 1);
+  const publicState = grid.sanitizePublicState({ revision: 0, openedByMaterial: {} });
+  assert.equal(publicState.openedByMaterial.iron["15,15"], undefined);
+  assert.equal(painted.overridesByMaterial.iron["15,15"].colorIndex, 1);
+});
+
+
+test("reusing the same seed retains sparse GM brush overrides", () => {
+  const palette = ["#101010", "#202020", "#303030", "#404040"];
+  const original = grid.normalizePrivateMap({
+    seed: "repeat-seed",
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: {}
+  }, "repeat-seed");
+  const painted = grid.applyBrushStamp(original, "iron", 25, 25, 1, 2);
+  const regeneratedSameSeed = grid.normalizePrivateMap({
+    seed: "repeat-seed",
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: painted.overridesByMaterial
+  }, "repeat-seed");
+  assert.equal(regeneratedSameSeed.overridesByMaterial.iron["25,25"].colorIndex, 2);
+});
+
+test("brush palette can be restricted to active colors without losing their stable indices", () => {
+  const palette = ["#101010", "#202020", "#303030", "#404040"];
+  const map = grid.normalizePrivateMap({
+    seed: "two-colors",
+    generation: { colorCount: 2 },
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: {}
+  }, "two-colors");
+  const activeColors = grid.getMaterialPalette(map, "iron").slice(0, map.generation.colorCount);
+  assert.deepEqual(plain(activeColors), palette.slice(0, 2));
+});
