@@ -291,18 +291,16 @@ test("an inactive GM client cannot answer queries as the authority", async () =>
 
 test("camouflage generator creates broad deterministic color patches", () => {
   const colors = new Map();
+  const resolve = grid.createPatchColorResolver("camo-seed", "iron");
   for (let y = 0; y < 100; y++) {
     for (let x = 0; x < 100; x++) {
-      const index = grid.getPatchColorIndex("camo-seed", "iron", x, y);
+      const index = resolve(x, y);
       colors.set(index, (colors.get(index) || 0) + 1);
     }
   }
   assert.ok(colors.size >= 3, "the map should use several palette colors");
   assert.ok([...colors.values()].every(count => count > 100), "colors should occupy broad areas");
-  assert.equal(
-    grid.getPatchColorIndex("camo-seed", "iron", 25, 30),
-    grid.getPatchColorIndex("camo-seed", "iron", 25, 30)
-  );
+  assert.equal(resolve(25, 30), grid.createPatchColorResolver("camo-seed", "iron")(25, 30));
 });
 
 test("seed change can either keep or reset every material's open cells", () => {
@@ -335,4 +333,88 @@ test("100x100 board geometry always uses square cells and centers the board", ()
   assert.equal(tall.boardSize, 320);
   assert.equal(tall.originX, 0);
   assert.equal(tall.originY, 190);
+});
+
+
+test("generation settings are clamped and invalid profiles fall back safely", () => {
+  const settings = plain(grid.normalizeGenerationSettings({
+    profile: "not-a-profile", patchScale: 999, edgeRoughness: -10,
+    edgeDetail: 99, detailScale: 1, stretch: 9, colorCount: 1
+  }));
+  assert.deepEqual(settings, {
+    profile: "classic", patchScale: 36, edgeRoughness: 0,
+    edgeDetail: 8, detailScale: 4, stretch: 3, colorCount: 2
+  });
+});
+
+test("profile presets produce deterministic but distinct maps", () => {
+  const presets = ["classic", "soft", "rugged", "ridges"];
+  const signatures = presets.map(profile => {
+    const resolve = grid.createPatchColorResolver("profile-seed", "iron", {
+      profile, patchScale: 18, edgeRoughness: 5.5,
+      edgeDetail: 0, detailScale: 10, stretch: 1, colorCount: 4
+    });
+    let signature = "";
+    for (let y = 0; y < 100; y += 2) {
+      for (let x = 0; x < 100; x += 2) signature += resolve(x, y);
+    }
+    return signature;
+  });
+  assert.equal(new Set(signatures).size, 4);
+});
+
+test("private grid normalisation preserves generation settings and uses them for hidden cells", () => {
+  const settings = {
+    profile: "ridges", patchScale: 27, edgeRoughness: 7.5,
+    edgeDetail: 2, detailScale: 8, stretch: 1.4, colorCount: 3
+  };
+  const map = grid.normalizePrivateMap({
+    seed: "saved-generation-seed", generation: settings, overridesByMaterial: {}
+  }, "saved-generation-seed");
+  assert.deepEqual(plain(map.generation), settings);
+  const actual = plain(grid.getCellFromPrivateMap(map, "iron", 40, 55));
+  const expected = plain(grid.generateCell("saved-generation-seed", "iron", 40, 55, settings));
+  assert.deepEqual(actual, expected);
+});
+
+test("preview resolver and generated cells use the same selected settings", () => {
+  const settings = {
+    profile: "rugged", patchScale: 14, edgeRoughness: 9,
+    edgeDetail: 3, detailScale: 6, stretch: 1.2, colorCount: 3
+  };
+  const resolver = grid.createPatchColorResolver("preview-seed", "steel", settings);
+  const palette = ["#5bc0de", "#8da8b8", "#d2e0e8", "#4d7186"];
+  for (const point of [[0, 0], [14, 29], [55, 62], [99, 99]]) {
+    const cell = grid.generateCell("preview-seed", "steel", point[0], point[1], settings);
+    assert.equal(cell.color, palette[resolver(point[0], point[1])]);
+  }
+});
+
+
+test("GM preview paints a full 100x100 sample and returns the normalized selected settings", () => {
+  let fillCalls = 0;
+  const context = {
+    fillStyle: "",
+    imageSmoothingEnabled: true,
+    setTransform() {},
+    clearRect() {},
+    fillRect() { fillCalls++; }
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    clientWidth: 240,
+    getContext() { return context; }
+  };
+  const settings = {
+    profile: "soft", patchScale: 24, edgeRoughness: 4.5,
+    edgeDetail: 2, detailScale: 12, stretch: 1.3, colorCount: 3
+  };
+  const preview = grid.renderPatternPreview(canvas, "preview-seed", "iron", settings);
+  assert.equal(canvas.width, 240);
+  assert.equal(canvas.height, 240);
+  assert.ok(fillCalls >= 10000, "preview should render all grid cells");
+  assert.deepEqual(plain(preview.settings), settings);
+  assert.equal(preview.seed, "preview-seed");
+  assert.equal(preview.materialId, "iron");
 });

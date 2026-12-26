@@ -65,8 +65,45 @@ function hashIndex(seed, x, y, count) {
   return (hash >>> 0) % count;
 }
 
-// Deterministic, spatially correlated camouflage field. Nearby cells share
-// broad color regions instead of receiving independent per-cell colors.
+// GM-configurable deterministic generation profiles.
+const GENERATION_DEFAULTS = Object.freeze({
+  profile: "classic",
+  patchScale: 18,
+  edgeRoughness: 5.5,
+  edgeDetail: 0,
+  detailScale: 10,
+  stretch: 1,
+  colorCount: 4
+});
+const GENERATION_PROFILES = Object.freeze({
+  classic: { warpPeriod: 25, warpMultiplier: 1, detailMultiplier: 1, detailPeriodMultiplier: 1, stretchX: 1 },
+  soft: { warpPeriod: 36, warpMultiplier: 0.55, detailMultiplier: 0.35, detailPeriodMultiplier: 1.45, stretchX: 1 },
+  rugged: { warpPeriod: 13, warpMultiplier: 1.35, detailMultiplier: 1.3, detailPeriodMultiplier: 0.65, stretchX: 1 },
+  ridges: { warpPeriod: 32, warpMultiplier: 0.75, detailMultiplier: 0.5, detailPeriodMultiplier: 1.1, stretchX: 1.8 }
+});
+
+function clampNumber(value, fallback, min, max, step = 1) {
+  const numeric = Number(value);
+  const safe = Number.isFinite(numeric) ? Math.min(max, Math.max(min, numeric)) : fallback;
+  const decimalPlaces = String(step).split(".")[1]?.length ?? 0;
+  return Number((Math.round(safe / step) * step).toFixed(decimalPlaces));
+}
+function normalizeGenerationSettings(rawSettings) {
+  const raw = isPlainObject(rawSettings) ? rawSettings : {};
+  const profile = Object.prototype.hasOwnProperty.call(GENERATION_PROFILES, raw.profile)
+    ? raw.profile
+    : GENERATION_DEFAULTS.profile;
+  return {
+    profile,
+    patchScale: clampNumber(raw.patchScale, GENERATION_DEFAULTS.patchScale, 8, 36, 1),
+    edgeRoughness: clampNumber(raw.edgeRoughness, GENERATION_DEFAULTS.edgeRoughness, 0, 12, 0.5),
+    edgeDetail: clampNumber(raw.edgeDetail, GENERATION_DEFAULTS.edgeDetail, 0, 8, 0.5),
+    detailScale: clampNumber(raw.detailScale, GENERATION_DEFAULTS.detailScale, 4, 20, 1),
+    stretch: clampNumber(raw.stretch, GENERATION_DEFAULTS.stretch, 1, 3, 0.1),
+    colorCount: Math.round(clampNumber(raw.colorCount, GENERATION_DEFAULTS.colorCount, 2, 4, 1))
+  };
+}
+
 function hashUnit(seed, x, y) {
   return hashIndex(seed, x, y, 100000) / 99999;
 }
@@ -79,43 +116,117 @@ function smoothNoise2D(seed, x, y, period) {
   const top = a + (b - a) * sx, bottom = c + (d - c) * sx;
   return (top + (bottom - top) * sy) * 2 - 1;
 }
-function getPatchColorIndex(seed, materialId, x, y) {
-  const material = getMaterial(materialId);
-  if (!material) return 0;
-  const fieldSeed = `${seed}:camouflage:${materialId}`;
-  const spacing = 18;
-  const px = x + smoothNoise2D(`${fieldSeed}:warp-x`, x, y, 25) * 5.5;
-  const py = y + smoothNoise2D(`${fieldSeed}:warp-y`, x, y, 25) * 5.5;
-  const baseX = Math.floor(px / spacing), baseY = Math.floor(py / spacing);
-  let nearest = Infinity, siteX = 0, siteY = 0;
 
-  // Jittered Voronoi sites with smooth domain warping create broad,
-  // irregular islands similar to camouflage patches.
-  for (let gy = baseY - 2; gy <= baseY + 2; gy++) {
-    for (let gx = baseX - 2; gx <= baseX + 2; gx++) {
-      const jx = (hashIndex(`${fieldSeed}:site-x`, gx, gy, 10001) / 10000 - 0.5) * 8;
-      const jy = (hashIndex(`${fieldSeed}:site-y`, gx, gy, 10001) / 10000 - 0.5) * 8;
-      const dx = px - ((gx + 0.5) * spacing + jx);
-      const dy = py - ((gy + 0.5) * spacing + jy);
-      const distance = dx * dx + dy * dy;
-      if (distance < nearest) {
-        nearest = distance;
-        siteX = gx;
-        siteY = gy;
+// A resolver caches Voronoi sites. Preview and actual cell generation share it.
+function createPatchColorResolver(seed, materialId, rawSettings = GENERATION_DEFAULTS) {
+  const material = getMaterial(materialId);
+  if (!material) return () => 0;
+
+  const settings = normalizeGenerationSettings(rawSettings);
+  const profile = GENERATION_PROFILES[settings.profile];
+  const fieldSeed = String(seed) + ":camouflage:" + materialId;
+  const spacing = settings.patchScale;
+  const effectiveStretch = settings.stretch * profile.stretchX;
+  const siteCache = new Map();
+
+  function getSite(gx, gy) {
+    const key = gx + "," + gy;
+    let site = siteCache.get(key);
+    if (site) return site;
+    const jitterX = (hashIndex(fieldSeed + ":site-x", gx, gy, 10001) / 10000 - 0.5) * 8;
+    const jitterY = (hashIndex(fieldSeed + ":site-y", gx, gy, 10001) / 10000 - 0.5) * 8;
+    site = {
+      x: (gx + 0.5) * spacing + jitterX,
+      y: (gy + 0.5) * spacing + jitterY
+    };
+    siteCache.set(key, site);
+    return site;
+  }
+
+  return (x, y) => {
+    const warpX = smoothNoise2D(fieldSeed + ":warp-x", x, y, profile.warpPeriod) *
+      settings.edgeRoughness * profile.warpMultiplier;
+    const warpY = smoothNoise2D(fieldSeed + ":warp-y", x, y, profile.warpPeriod) *
+      settings.edgeRoughness * profile.warpMultiplier;
+    const detailStrength = settings.edgeDetail * profile.detailMultiplier;
+    const detailPeriod = Math.max(3, settings.detailScale * profile.detailPeriodMultiplier);
+    const detailX = detailStrength > 0
+      ? smoothNoise2D(fieldSeed + ":detail-x", x, y, detailPeriod) * detailStrength
+      : 0;
+    const detailY = detailStrength > 0
+      ? smoothNoise2D(fieldSeed + ":detail-y", x, y, detailPeriod) * detailStrength
+      : 0;
+
+    const px = (x + warpX + detailX) / effectiveStretch;
+    const py = y + warpY + detailY;
+    const baseX = Math.floor(px / spacing), baseY = Math.floor(py / spacing);
+    let nearest = Infinity, siteX = 0, siteY = 0;
+
+    for (let gy = baseY - 2; gy <= baseY + 2; gy++) {
+      for (let gx = baseX - 2; gx <= baseX + 2; gx++) {
+        const site = getSite(gx, gy);
+        const dx = px - site.x, dy = py - site.y;
+        const distance = dx * dx + dy * dy;
+        if (distance < nearest) {
+          nearest = distance;
+          siteX = gx;
+          siteY = gy;
+        }
       }
     }
-  }
-  return hashIndex(`${fieldSeed}:patch-color`, siteX, siteY, material.palette.length);
+    return hashIndex(fieldSeed + ":patch-color", siteX, siteY, settings.colorCount);
+  };
+}
+function getPatchColorIndex(seed, materialId, x, y, settings = GENERATION_DEFAULTS) {
+  return createPatchColorResolver(seed, materialId, settings)(x, y);
 }
 
-function generateCell(seed, materialId, x, y) {
+function renderPatternPreview(canvas, seed, materialId, rawSettings) {
+  if (!canvas || !getMaterial(materialId)) return null;
+  const settings = normalizeGenerationSettings(rawSettings);
+  const material = getMaterial(materialId);
+  const cssSize = Math.max(180, Math.min(360, canvas.clientWidth || 300));
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const pixelSize = Math.round(cssSize * dpr);
+  if (canvas.width !== pixelSize) canvas.width = pixelSize;
+  if (canvas.height !== pixelSize) canvas.height = pixelSize;
+
+  const context = canvas.getContext("2d");
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.clearRect(0, 0, pixelSize, pixelSize);
+  context.fillStyle = "#20232a";
+  context.fillRect(0, 0, pixelSize, pixelSize);
+  context.imageSmoothingEnabled = false;
+
+  const resolveColor = createPatchColorResolver(seed, materialId, settings);
+  for (let y = 0; y < GRID_SIZE; y++) {
+    const top = Math.round(y * pixelSize / GRID_SIZE);
+    const bottom = Math.round((y + 1) * pixelSize / GRID_SIZE);
+    for (let x = 0; x < GRID_SIZE; x++) {
+      const left = Math.round(x * pixelSize / GRID_SIZE);
+      const right = Math.round((x + 1) * pixelSize / GRID_SIZE);
+      context.fillStyle = material.palette[resolveColor(x, y)];
+      context.fillRect(left, top, right - left, bottom - top);
+    }
+  }
+
+  context.fillStyle = "rgba(255,255,255,.16)";
+  for (let index = 0; index <= GRID_SIZE; index++) {
+    const edge = Math.round(index * pixelSize / GRID_SIZE);
+    context.fillRect(edge, 0, 1, pixelSize);
+    context.fillRect(0, edge, pixelSize, 1);
+  }
+  return { seed, materialId, settings };
+}
+
+function generateCell(seed, materialId, x, y, generationSettings = GENERATION_DEFAULTS) {
   const material = getMaterial(materialId);
   if (!material || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return null;
-  const colorIndex = getPatchColorIndex(seed, material.id, x, y);
-  const itemIndex = hashIndex(`${seed}:item:${material.id}`, x, y, ITEMS.length);
+  const colorIndex = getPatchColorIndex(seed, material.id, x, y, generationSettings);
+  const itemIndex = hashIndex(seed + ":item:" + material.id, x, y, ITEMS.length);
   const item = ITEMS[itemIndex];
-  return { x, y, color: material.palette[colorIndex], result: `${material.label}: ${item.label}`, itemType: item.id };
+  return { x, y, color: material.palette[colorIndex], result: material.label + ": " + item.label, itemType: item.id };
 }
 function normalizeCell(cell, materialId, x, y) {
   const material = getMaterial(materialId);
@@ -132,6 +243,7 @@ function normalizePrivateMap(rawMap, seed) {
   const normalized = {
     schemaVersion: PRIVATE_SCHEMA_VERSION,
     seed: normalizeSeed(seed),
+    generation: normalizeGenerationSettings(rawMap?.generation),
     overridesByMaterial: Object.fromEntries(MATERIALS.map(m => [m.id, {}]))
   };
   if (!isPlainObject(rawMap)) return normalized;
@@ -229,7 +341,7 @@ function getCellFromPrivateMap(privateMap, materialId, x, y) {
   const key = `${x},${y}`;
   const override = privateMap.overridesByMaterial?.[materialId]?.[key];
   return override ? normalizeCell(override, materialId, x, y) :
-    generateCell(privateMap.seed, materialId, x, y);
+    generateCell(privateMap.seed, materialId, x, y, privateMap.generation);
 }
 function isCurrentAuthority() {
   const activeGM = game.users?.activeGM;
@@ -517,6 +629,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       materialSelect.onchange = () => {
         this._material = materialSelect.value;
         this._draw(canvas); this._updateLabels();
+        this._scheduleGenerationPreview?.();
       };
     }
     if (itemSelect) {
@@ -535,12 +648,95 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   _bindEditor() {
     const editor = this.element.querySelector("#forge-gm-editor");
     if (!editor || !isCurrentAuthority()) return;
+
     const seedInput = editor.querySelector("#forge-seed-input");
     const toggle = editor.querySelector("#forge-edit-toggle");
     const generate = editor.querySelector("#forge-generate-btn");
     const save = editor.querySelector("#forge-save-cell-btn");
+    const profileInput = editor.querySelector("#forge-pattern-profile");
+    const patchScaleInput = editor.querySelector("#forge-patch-scale");
+    const roughnessInput = editor.querySelector("#forge-edge-roughness");
+    const detailInput = editor.querySelector("#forge-edge-detail");
+    const detailScaleInput = editor.querySelector("#forge-detail-scale");
+    const stretchInput = editor.querySelector("#forge-stretch");
+    const colorCountInput = editor.querySelector("#forge-color-count");
+    const previewCanvas = editor.querySelector("#forge-generation-preview-canvas");
+    const previewStatus = editor.querySelector("#forge-preview-status");
+    const previewButton = editor.querySelector("#forge-preview-refresh");
 
-    seedInput.value = game.settings.get(MODULE_ID, SEED_KEY) || "";
+    seedInput.value = privateGridCache?.seed || game.settings.get(MODULE_ID, SEED_KEY) || "";
+    const savedSettings = normalizeGenerationSettings(privateGridCache?.generation);
+    profileInput.value = savedSettings.profile;
+    patchScaleInput.value = savedSettings.patchScale;
+    roughnessInput.value = savedSettings.edgeRoughness;
+    detailInput.value = savedSettings.edgeDetail;
+    detailScaleInput.value = savedSettings.detailScale;
+    stretchInput.value = savedSettings.stretch;
+    colorCountInput.value = savedSettings.colorCount;
+
+    const readSettings = () => normalizeGenerationSettings({
+      profile: profileInput.value,
+      patchScale: patchScaleInput.value,
+      edgeRoughness: roughnessInput.value,
+      edgeDetail: detailInput.value,
+      detailScale: detailScaleInput.value,
+      stretch: stretchInput.value,
+      colorCount: colorCountInput.value
+    });
+    const updateValueLabels = settings => {
+      editor.querySelector("#forge-patch-scale-value").textContent = settings.patchScale + " клеток";
+      editor.querySelector("#forge-edge-roughness-value").textContent = settings.edgeRoughness.toFixed(1);
+      editor.querySelector("#forge-edge-detail-value").textContent = settings.edgeDetail.toFixed(1);
+      editor.querySelector("#forge-detail-scale-value").textContent = settings.detailScale + " клеток";
+      editor.querySelector("#forge-stretch-value").textContent = settings.stretch.toFixed(1) + "×";
+    };
+
+    const renderPreview = () => {
+      if (this._previewTimer) window.clearTimeout(this._previewTimer);
+      this._previewTimer = null;
+
+      let seed = normalizeSeed(seedInput.value);
+      if (!seed) {
+        seed = makeSeed();
+        seedInput.value = seed;
+      }
+      const materialId = this._material || MATERIALS[0].id;
+      const settings = readSettings();
+      try {
+        renderPatternPreview(previewCanvas, seed, materialId, settings);
+        this._generationPreviewSignature = JSON.stringify({ seed, materialId, settings });
+        this._generationPreviewSnapshot = { seed, materialId, settings };
+        updateValueLabels(settings);
+        if (previewStatus) {
+          const material = getMaterial(materialId);
+          previewStatus.textContent = "Предпросмотр готов · " + material.label +
+            " · " + seed.slice(0, 12) + (seed.length > 12 ? "…" : "");
+        }
+        generate.disabled = false;
+      } catch (error) {
+        console.error("[Fantasy Forge] Generation preview failed.", error);
+        if (previewStatus) previewStatus.textContent = "Не удалось построить предпросмотр.";
+        generate.disabled = true;
+      }
+    };
+
+    const schedulePreview = () => {
+      if (this._previewTimer) window.clearTimeout(this._previewTimer);
+      if (previewStatus) previewStatus.textContent = "Обновляю предпросмотр…";
+      this._previewTimer = window.setTimeout(renderPreview, 140);
+    };
+    this._scheduleGenerationPreview = schedulePreview;
+
+    const generationInputs = [
+      seedInput, profileInput, patchScaleInput, roughnessInput,
+      detailInput, detailScaleInput, stretchInput, colorCountInput
+    ];
+    for (const input of generationInputs) {
+      input.addEventListener("input", schedulePreview);
+      input.addEventListener("change", schedulePreview);
+    }
+    previewButton.onclick = renderPreview;
+
     toggle.textContent = this._edit ? "Правка ВКЛ" : "Правка ВЫКЛ";
     toggle.onclick = () => {
       this._edit = !this._edit;
@@ -550,23 +746,31 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     generate.onclick = async () => {
       const seed = normalizeSeed(seedInput.value);
       if (!seed) return ui.notifications.warn("Укажи seed (не более 128 символов).");
+      const settings = readSettings();
+      const materialId = this._material || MATERIALS[0].id;
+      const signature = JSON.stringify({ seed, materialId, settings });
+      if (signature !== this._generationPreviewSignature) {
+        renderPreview();
+        return ui.notifications.info("Предпросмотр обновлён. Проверь рисунок и нажми генерацию ещё раз.");
+      }
 
       const resetOpened = Boolean(editor.querySelector("#forge-reset-opened")?.checked);
       const currentState = getStoredPublicState();
       const openedCount = countOpenedCells(currentState);
       if (resetOpened && openedCount > 0) {
         const confirmed = window.confirm(
-          `Закрыть все ${openedCount} уже открытых клеток во всех материалах? Это действие нельзя отменить.`
+          "Закрыть все " + openedCount + " уже открытых клеток во всех материалах? Это действие нельзя отменить."
         );
         if (!confirmed) return;
       }
 
       try {
         const nextMap = {
-          schemaVersion: PRIVATE_SCHEMA_VERSION, seed,
-          overridesByMaterial: Object.fromEntries(MATERIALS.map(m => [m.id, {}]))
+          schemaVersion: PRIVATE_SCHEMA_VERSION,
+          seed,
+          generation: settings,
+          overridesByMaterial: Object.fromEntries(MATERIALS.map(material => [material.id, {}]))
         };
-        // Commit the private seed first; keep public discoveries if it fails.
         await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
         await game.settings.set(MODULE_ID, SEED_KEY, seed);
         privateGridCache = nextMap;
@@ -606,10 +810,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const itemType = this._item || ITEMS[0].id;
         const map = await ensurePrivateGrid();
         const nextMap = foundry.utils.deepClone(map);
-        nextMap.overridesByMaterial[materialId][`${x},${y}`] = { x, y, color, result, itemType, manual: true };
+        nextMap.overridesByMaterial[materialId][x + "," + y] = {
+          x, y, color, result, itemType, manual: true
+        };
 
         const nextState = getStoredPublicState();
-        const key = `${x},${y}`;
+        const key = x + "," + y;
         if (nextState.openedByMaterial[materialId][key]) {
           nextState.openedByMaterial[materialId][key] = { x, y, color, result, itemType };
           nextState.revision += 1;
@@ -626,6 +832,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         ui.notifications.error("Не удалось сохранить правку клетки.");
       }
     };
+
+    renderPreview();
   }
 
   _observeCanvasResize(canvas) {
@@ -663,6 +871,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._gmWatchTimer = null;
     this._canvasResizeObserver?.disconnect();
     this._canvasResizeObserver = null;
+    if (this._previewTimer) window.clearTimeout(this._previewTimer);
+    this._previewTimer = null;
+    this._scheduleGenerationPreview = null;
     return super._onClose(options);
   }
   _opened() {
@@ -861,7 +1072,9 @@ window.FantasyForge = {
   MODULE_ID,
   ForgeGridApp,
   grid: {
-    size: GRID_SIZE, hashIndex, getPatchColorIndex, getSquareGridGeometry, generateCell, normalizePrivateMap,
-    sanitizePublicState, getCellFromPrivateMap, countOpenedCells, buildPublicStateAfterSeedChange
+    size: GRID_SIZE, hashIndex, getPatchColorIndex, createPatchColorResolver, normalizeGenerationSettings,
+    GENERATION_DEFAULTS, GENERATION_PROFILES, renderPatternPreview, getSquareGridGeometry,
+    generateCell, normalizePrivateMap, sanitizePublicState, getCellFromPrivateMap,
+    countOpenedCells, buildPublicStateAfterSeedChange
   }
 };

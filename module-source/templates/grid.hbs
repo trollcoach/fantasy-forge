@@ -17,15 +17,75 @@
       {{#if privateMapAvailable}}
       <section id="forge-gm-editor" class="forge-gm-editor">
         <div class="forge-editor-seed">
-          <label for="forge-seed-input">Seed всей сетки</label>
-          <input id="forge-seed-input" type="text" maxlength="128" placeholder="Введи seed генерации">
+          <label for="forge-seed-input">Seed</label>
+          <input id="forge-seed-input" type="text" maxlength="128" placeholder="Seed генерации">
           <label class="forge-reset-opened-option" title="По умолчанию открытые клетки остаются на месте">
             <input id="forge-reset-opened" type="checkbox">
             Закрыть все открытые клетки
           </label>
-          <button id="forge-generate-btn" type="button">Сгенерировать / пересоздать всю сетку</button>
+          <button id="forge-generate-btn" type="button">Сгенерировать сетку</button>
           <button id="forge-edit-toggle" type="button">Правка ВЫКЛ</button>
         </div>
+
+        <details id="forge-generation-studio" class="forge-generation-studio" open>
+          <summary>Настройка генерации и предпросмотр</summary>
+          <div class="forge-generation-layout">
+            <div class="forge-generation-controls">
+              <label class="forge-generation-field">
+                <span>Тип рельефа</span>
+                <select id="forge-pattern-profile">
+                  <option value="classic">Классический камуфляж</option>
+                  <option value="soft">Плавный / холмистый</option>
+                  <option value="rugged">Скалистый / изрезанный</option>
+                  <option value="ridges">Вытянутые гряды</option>
+                </select>
+              </label>
+              <label class="forge-generation-field">
+                <span>Размер пятен</span>
+                <input id="forge-patch-scale" type="range" min="8" max="36" step="1">
+                <output id="forge-patch-scale-value"></output>
+              </label>
+              <label class="forge-generation-field">
+                <span>Неровность границ</span>
+                <input id="forge-edge-roughness" type="range" min="0" max="12" step="0.5">
+                <output id="forge-edge-roughness-value"></output>
+              </label>
+              <label class="forge-generation-field">
+                <span>Мелкие детали границ</span>
+                <input id="forge-edge-detail" type="range" min="0" max="8" step="0.5">
+                <output id="forge-edge-detail-value"></output>
+              </label>
+              <label class="forge-generation-field">
+                <span>Размер мелких деталей</span>
+                <input id="forge-detail-scale" type="range" min="4" max="20" step="1">
+                <output id="forge-detail-scale-value"></output>
+              </label>
+              <label class="forge-generation-field">
+                <span>Вытянутость пятен</span>
+                <input id="forge-stretch" type="range" min="1" max="3" step="0.1">
+                <output id="forge-stretch-value"></output>
+              </label>
+              <label class="forge-generation-field">
+                <span>Количество цветов</span>
+                <select id="forge-color-count">
+                  <option value="2">2 цвета</option>
+                  <option value="3">3 цвета</option>
+                  <option value="4">4 цвета</option>
+                </select>
+              </label>
+              <p class="forge-editor-help">Изменения автоматически обновляют образец. Рельеф «Вытянутые гряды» сам задаёт базовое вытяжение, а ползунок позволяет усилить его.</p>
+            </div>
+            <div class="forge-generation-preview">
+              <div class="forge-preview-heading">
+                <strong>Предпросмотр 100×100</strong>
+                <span id="forge-preview-status">Подготовка образца…</span>
+              </div>
+              <canvas id="forge-generation-preview-canvas" width="300" height="300" aria-label="Предпросмотр паттерна генерации"></canvas>
+              <button id="forge-preview-refresh" type="button">Обновить предпросмотр</button>
+              <p class="forge-editor-help">Тот же seed, материал и алгоритм будут применены к новой сетке.</p>
+            </div>
+          </div>
+        </details>
         <div class="forge-editor-cell">
           <label>X <input id="forge-cell-x" type="number" min="0" max="99" value="0"></label>
           <label>Y <input id="forge-cell-y" type="number" min="0" max="99" value="0"></label>
