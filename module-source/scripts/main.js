@@ -1210,8 +1210,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     brushColorIndexInput.addEventListener("change", updateBrushColorPreview);
 
     colorCountInput.addEventListener("input", () => {
-      const newCount = normalizeGenerationSettings({ colorCount: colorCountInput.value }).colorCount;
-      renderPaletteInputs(paletteDraft, newCount);
+      const rawCount = Number(colorCountInput.value);
+      // Do not shrink the palette while the user is midway through typing a
+      // multi-digit value (for example 10,000). Commit/clamp on change instead.
+      if (Number.isInteger(rawCount) && rawCount >= 2 && rawCount <= MAX_COLOR_COUNT) {
+        renderPaletteInputs(paletteDraft, rawCount);
+      }
       schedulePreview();
     });
     colorCountInput.addEventListener("change", () => {

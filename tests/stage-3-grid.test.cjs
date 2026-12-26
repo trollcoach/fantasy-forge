@@ -861,3 +861,14 @@ test("palette maximum equals the number of cells and every cell can have a disti
   assert.equal(new Set(palette).size, 10000);
   assert.equal(grid.getPalettePageBounds(10000, 156, 64).end, 10000);
 });
+
+
+test("10,000-color generation returns a valid highest-range color index", () => {
+  const count = 10000;
+  const settings = { profile: "classic", patchScale: 4, colorCount: count };
+  const cell = grid.generateCell("full-capacity-seed", "silver", 99, 99, settings);
+  const palette = grid.normalizeMaterialPalette("silver", null, count);
+  assert.ok(Number.isInteger(cell.colorIndex));
+  assert.ok(cell.colorIndex >= 0 && cell.colorIndex < count);
+  assert.equal(cell.color, palette[cell.colorIndex]);
+});
