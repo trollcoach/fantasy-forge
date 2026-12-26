@@ -27,3 +27,10 @@ Because the hidden seed is stored in the active GM's local client settings, anot
 ## Development validation
 
 The validation workflow checks the manifest, JavaScript syntax, grid-engine unit tests, template/style presence and ZIP packaging. Live two-client testing in Foundry is still required for final runtime verification.
+
+
+## GM generation studio
+
+The active GM can select four relief profiles (classic camouflage, soft hills, rugged terrain, elongated ridges), adjust patch size, boundary roughness, fine boundary detail, detail scale, stretch and palette color count, and inspect a 100×100 preview before generating. The preview uses the same deterministic color resolver, seed, selected material and settings as the generated hidden grid. Generation is blocked until the visible preview matches the current controls.
+
+Generation settings are stored with the GM-private map alongside the seed and sparse manual overrides. They are never sent to player clients. Existing maps without generation settings migrate to classic defaults, preserving the previous v0.2.7 camouflage appearance.
