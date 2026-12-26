@@ -504,3 +504,88 @@ test("brush palette can be restricted to active colors without losing their stab
   const activeColors = grid.getMaterialPalette(map, "iron").slice(0, map.generation.colorCount);
   assert.deepEqual(plain(activeColors), palette.slice(0, 2));
 });
+
+
+test("already-open public cells are detected without mutating state", () => {
+  const state = grid.sanitizePublicState({
+    revision: 3,
+    openedByMaterial: {
+      iron: { "8,9": { x: 8, y: 9, color: "#ffffff", result: "Found", itemType: "sword" } }
+    }
+  });
+  assert.equal(grid.isCellAlreadyOpened(state, "iron", 8, 9), true);
+  assert.equal(grid.isCellAlreadyOpened(state, "steel", 8, 9), false);
+  assert.equal(grid.isCellAlreadyOpened(state, "iron", 9, 8), false);
+  assert.equal(grid.isCellAlreadyOpened(state, "unknown", 8, 9), false);
+  assert.equal(state.revision, 3);
+  assert.equal(grid.countOpenedCells(state), 1);
+});
+
+test("repeated GM reveal of an already publicly opened cell is a true no-op", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+  const sender = { sender: { id: "gm-1" } };
+
+  const first = await reveal({ x: 22, y: 23, material: "iron" }, sender);
+  assert.equal(first.revision, 1);
+  assert.equal(runtime.socketEvents.length, 1);
+
+  const repeated = await reveal({ x: 22, y: 23, material: "iron" }, sender);
+  assert.equal(repeated.revision, 1);
+  assert.equal(runtime.game.settings.get("fantasy-forge", "sharedGridState").revision, 1);
+  assert.equal(runtime.socketEvents.length, 1);
+});
+
+test("simultaneous duplicate reveals for the same cell emit only one public update", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+  const sender = { sender: { id: "gm-1" } };
+
+  const [first, second] = await Promise.all([
+    reveal({ x: 31, y: 32, material: "steel" }, sender),
+    reveal({ x: 31, y: 32, material: "steel" }, sender)
+  ]);
+
+  const saved = runtime.game.settings.get("fantasy-forge", "sharedGridState");
+  assert.equal(saved.revision, 1);
+  assert.ok(saved.openedByMaterial.steel["31,32"]);
+  assert.equal(runtime.socketEvents.length, 1);
+  assert.equal(first.revision, 1);
+  assert.equal(second.revision, 1);
+});
+
+
+test("GM private full-grid view ignores ordinary public-reveal clicks", () => {
+  const hiddenCellState = grid.sanitizePublicState({ revision: 0, openedByMaterial: {} });
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: true, privateGridVisible: true, brushMode: false,
+    publicState: hiddenCellState, materialId: "iron", x: 4, y: 5
+  }), true);
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: true, privateGridVisible: false, brushMode: true,
+    publicState: hiddenCellState, materialId: "iron", x: 4, y: 5
+  }), true);
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: false, privateGridVisible: false, brushMode: false,
+    publicState: hiddenCellState, materialId: "iron", x: 4, y: 5
+  }), false);
+});
+
+test("players and GM do not send a request for a cell already in public state", () => {
+  const publicState = grid.sanitizePublicState({
+    revision: 1,
+    openedByMaterial: {
+      iron: { "4,5": { x: 4, y: 5, color: "#ffffff", result: "Found", itemType: "sword" } }
+    }
+  });
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: false, privateGridVisible: false, brushMode: false,
+    publicState, materialId: "iron", x: 4, y: 5
+  }), true);
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: true, privateGridVisible: false, brushMode: false,
+    publicState, materialId: "iron", x: 4, y: 5
+  }), true);
+});

@@ -346,6 +346,21 @@ function sanitizePublicState(rawState) {
   }
   return result;
 }
+function isCellAlreadyOpened(state, materialId, x, y) {
+  if (!getMaterial(materialId) || !Number.isInteger(x) || !Number.isInteger(y) ||
+      x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return false;
+  return Boolean(state?.openedByMaterial?.[materialId]?.[x + "," + y]);
+}
+
+function shouldIgnoreRevealClick({
+  isActiveGM, privateGridVisible, brushMode, publicState,
+  materialId, x, y
+}) {
+  // A full private grid is already revealed to its GM. Only the brush may edit it.
+  if (isActiveGM && (privateGridVisible || brushMode)) return true;
+  return isCellAlreadyOpened(publicState, materialId, x, y);
+}
+
 function countOpenedCells(state) {
   return MATERIALS.reduce((sum, material) =>
     sum + Object.keys(state?.openedByMaterial?.[material.id] ?? {}).length, 0);
@@ -549,7 +564,8 @@ async function revealCellNow(payload, requester) {
 
   const state = getStoredPublicState();
   const key = `${x},${y}`;
-  if (state.openedByMaterial[materialId][key]) return state;
+  // Idempotency is enforced on the authority, even for stale/rapid client requests.
+  if (isCellAlreadyOpened(state, materialId, x, y)) return state;
 
   const privateMap = await ensurePrivateGrid();
   const cell = getCellFromPrivateMap(privateMap, materialId, x, y);
@@ -561,9 +577,9 @@ async function revealCellNow(payload, requester) {
   ForgeGridApp.updateSharedState(state);
   broadcastGridChanged();
 
-  console.debug("[Fantasy Forge] Cell revealed.", {
-    x, y, material: materialId, requester: user.id, revision: state.revision
-  });
+  console.debug(
+    `[Fantasy Forge] Cell revealed: ${materialId} (${x}, ${y}); requester=${user.id}; revision=${state.revision}`
+  );
   return state;
 }
 function enqueueReveal(payload, requester) {
@@ -1043,6 +1059,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._refreshBrushPalette = null;
     this._refreshMaterialPalette = null;
     this._brushStroke = null;
+    this._gmRevealAll = false;
+    this._edit = false;
     this._gmGridCache = null;
     return super._onClose(options);
   }
@@ -1189,11 +1207,20 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     canvas.onclick = async event => {
       const view = this.constructor.viewState.get(this);
-      if (view?.brushPainting || (isCurrentAuthority() && this._edit)) return;
+      if (view?.brushPainting) return;
       if (view?.pan) { view.pan = false; return; }
       const cell = this._eventToGridCell(event, canvas, width, height, view);
       if (!cell) return;
       const payload = { x: cell.x, y: cell.y, material: this._material || MATERIALS[0].id };
+      if (shouldIgnoreRevealClick({
+        isActiveGM: isCurrentAuthority(),
+        privateGridVisible: this._gmRevealAll,
+        brushMode: this._edit,
+        publicState: this.constructor.sharedState,
+        materialId: payload.material,
+        x: payload.x,
+        y: payload.y
+      })) return;
 
       try {
         if (isCurrentAuthority()) {
@@ -1384,6 +1411,6 @@ window.FantasyForge = {
     GENERATION_DEFAULTS, GENERATION_PROFILES, renderPatternPreview, getSquareGridGeometry,
     normalizeMaterialPalette, getMaterialPalette, generateCell, normalizeCell, normalizePrivateMap,
     sanitizePublicState, getCellFromPrivateMap, buildPrivateGridSnapshot, applyBrushStamp,
-    countOpenedCells, buildPublicStateAfterSeedChange
+    countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick, buildPublicStateAfterSeedChange
   }
 };
