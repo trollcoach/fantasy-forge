@@ -281,6 +281,6 @@ test("an inactive GM client cannot answer queries as the authority", async () =>
 
   await assert.rejects(
     getState({}, { sender: "player-1" }),
-    /текущим активным GM/
+    /текущий активный GM/
   );
 });
