@@ -65,7 +65,7 @@ test("legacy full grid migrates to sparse manual overrides", () => {
   };
   const migrated = plain(grid.normalizePrivateMap(legacy, "legacy-seed"));
   assert.deepEqual(Object.keys(migrated.overridesByMaterial.iron), ["3,4"]);
-  assert.equal(migrated.schemaVersion, 2);
+  assert.equal(migrated.schemaVersion, 3);
   assert.equal(migrated.seed, "legacy-seed");
   assert.equal(grid.getCellFromPrivateMap(migrated, "iron", 3, 4).result, "Custom");
   assert.deepEqual(
@@ -588,4 +588,192 @@ test("players and GM do not send a request for a cell already in public state", 
     isActiveGM: true, privateGridVisible: false, brushMode: false,
     publicState, materialId: "iron", x: 4, y: 5
   }), true);
+});
+
+
+test("palette and color generation support more than four colors with stable indexes", () => {
+  for (const count of [2, 4, 5, 12, 64, 256]) {
+    const settings = grid.normalizeGenerationSettings({ colorCount: count });
+    assert.equal(settings.colorCount, count);
+    const palette = grid.normalizeMaterialPalette("iron", null, count);
+    assert.equal(palette.length, count);
+    assert.ok(palette.every(color => /^#[0-9a-f]{6}$/i.test(color)));
+    assert.equal(new Set(palette).size, count);
+    const map = grid.normalizePrivateMap({
+      seedByMaterial: { iron: "many-color-seed" },
+      generationByMaterial: { iron: settings },
+      paletteByMaterial: { iron: palette },
+      overridesByMaterial: {}
+    }, "fallback-seed");
+    const cell = grid.getCellFromPrivateMap(map, "iron", 44, 58);
+    assert.ok(Number.isInteger(cell.colorIndex));
+    assert.ok(cell.colorIndex >= 0 && cell.colorIndex < count);
+    assert.equal(cell.color, palette[cell.colorIndex]);
+  }
+});
+
+test("extended palette colors remain deterministic and do not duplicate default slots", () => {
+  const a = grid.normalizeMaterialPalette("steel", null, 24);
+  const b = grid.normalizeMaterialPalette("steel", null, 24);
+  assert.deepEqual(plain(a), plain(b));
+  assert.equal(new Set(a).size, 24);
+  assert.deepEqual(plain(a.slice(0, 4)), ["#5bc0de", "#8da8b8", "#d2e0e8", "#4d7186"]);
+});
+
+test("private maps preserve independent seeds, settings, palettes and overrides per material", () => {
+  const map = grid.normalizePrivateMap({
+    seed: "legacy-shared-seed",
+    generation: { colorCount: 4 },
+    seedByMaterial: { iron: "iron-seed", steel: "steel-seed" },
+    generationByMaterial: {
+      iron: { colorCount: 12, patchScale: 14 },
+      steel: { colorCount: 7, patchScale: 30 }
+    },
+    paletteByMaterial: {
+      iron: grid.normalizeMaterialPalette("iron", null, 12),
+      steel: grid.normalizeMaterialPalette("steel", null, 7)
+    },
+    overridesByMaterial: {}
+  }, "fallback");
+  assert.equal(grid.getMaterialSeed(map, "iron"), "iron-seed");
+  assert.equal(grid.getMaterialSeed(map, "steel"), "steel-seed");
+  assert.equal(grid.getMaterialGeneration(map, "iron").colorCount, 12);
+  assert.equal(grid.getMaterialGeneration(map, "steel").colorCount, 7);
+  assert.notDeepEqual(
+    plain(grid.getCellFromPrivateMap(map, "iron", 10, 20)),
+    plain(grid.getCellFromPrivateMap(map, "steel", 10, 20))
+  );
+});
+
+test("legacy single-seed maps migrate the old seed and settings into each material", () => {
+  const map = grid.normalizePrivateMap({
+    seed: "legacy-global-seed",
+    generation: { profile: "rugged", colorCount: 9 },
+    paletteByMaterial: { iron: grid.normalizeMaterialPalette("iron", null, 9) },
+    overridesByMaterial: {}
+  }, "ignored-fallback");
+  for (const material of ["iron", "steel", "silver", "mithril"]) {
+    assert.equal(grid.getMaterialSeed(map, material), "legacy-global-seed");
+    assert.equal(grid.getMaterialGeneration(map, material).profile, "rugged");
+    assert.equal(grid.getMaterialGeneration(map, material).colorCount, 9);
+  }
+});
+
+test("named material patterns round-trip seed, settings, palette and brush overrides", () => {
+  const palette = grid.normalizeMaterialPalette("iron", null, 9);
+  const base = grid.normalizePrivateMap({
+    seedByMaterial: { iron: "library-seed" },
+    generationByMaterial: { iron: { profile: "ridges", colorCount: 9, patchScale: 22 } },
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: {}
+  }, "fallback");
+  const painted = grid.applyBrushStamp(base, "iron", 31, 33, 3, 8);
+  const saved = grid.savePatternToLibrary([], painted, "iron", "Frostvein");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].name, "Frostvein");
+  assert.equal(saved[0].seed, "library-seed");
+  assert.equal(saved[0].generation.colorCount, 9);
+  assert.deepEqual(plain(saved[0].palette), plain(palette));
+  assert.equal(saved[0].overrides["31,33"].colorIndex, 8);
+
+  const normalized = grid.normalizePatternLibrary(saved);
+  const target = grid.normalizePrivateMap({
+    seedByMaterial: { steel: "old-steel-seed" },
+    generationByMaterial: { steel: { colorCount: 4 } },
+    overridesByMaterial: {}
+  }, "old-global");
+  const applied = grid.applyLibraryPatternToMaterial(target, normalized[0], "steel");
+  assert.equal(grid.getMaterialSeed(applied, "steel"), "library-seed");
+  assert.equal(grid.getMaterialGeneration(applied, "steel").colorCount, 9);
+  assert.equal(grid.getMaterialPalette(applied, "steel").length, 9);
+  assert.equal(applied.overridesByMaterial.steel["31,33"].colorIndex, 8);
+  assert.equal(grid.getMaterialSeed(applied, "iron"), grid.getMaterialSeed(target, "iron"));
+  assert.equal(grid.getMaterialSeed(applied, "silver"), grid.getMaterialSeed(target, "silver"));
+});
+
+test("pattern library requires a name, rejects duplicate names and can delete entries", () => {
+  const map = grid.normalizePrivateMap({ seed: "required-name-seed", overridesByMaterial: {} }, "fallback");
+  assert.throws(() => grid.savePatternToLibrary([], map, "iron", "   "), /название/);
+  const one = grid.savePatternToLibrary([], map, "iron", "Named Pattern");
+  assert.throws(() => grid.savePatternToLibrary(one, map, "steel", "Named Pattern"), /таким названием/);
+  assert.equal(grid.deletePatternFromLibrary(one, one[0].id).length, 0);
+});
+
+test("pattern library rejects malformed entries and safely caps palette and library sizes", () => {
+  const malformed = [
+    null,
+    { name: "", targetType: "material", materialId: "iron", seed: "bad" },
+    { name: "bad target", targetType: "material", materialId: "unknown", seed: "bad" }
+  ];
+  assert.equal(grid.normalizePatternLibrary(malformed).length, 0);
+  assert.equal(grid.normalizeGenerationSettings({ colorCount: 9999 }).colorCount, 256);
+});
+
+
+test("generateCell supports extended color counts even when no explicit palette array is passed", () => {
+  const count = 18;
+  const settings = { profile: "classic", patchScale: 14, colorCount: count };
+  const cell = grid.generateCell("direct-extended-palette", "iron", 72, 81, settings);
+  const palette = grid.normalizeMaterialPalette("iron", null, count);
+  assert.equal(palette.length, count);
+  assert.ok(Number.isInteger(cell.colorIndex));
+  assert.ok(cell.colorIndex >= 0 && cell.colorIndex < count);
+  assert.equal(cell.color, palette[cell.colorIndex]);
+});
+
+test("extended palette indexes survive brush save, map normalization and public reveal sanitization", () => {
+  const palette = grid.normalizeMaterialPalette("mithril", null, 24);
+  const map = grid.normalizePrivateMap({
+    seedByMaterial: { mithril: "extended-brush-seed" },
+    generationByMaterial: { mithril: { colorCount: 24 } },
+    paletteByMaterial: { mithril: palette },
+    overridesByMaterial: {}
+  }, "fallback");
+  const painted = grid.applyBrushStamp(map, "mithril", 20, 21, 1, 21);
+  const reloaded = grid.normalizePrivateMap(plain(painted), "fallback");
+  const cell = grid.getCellFromPrivateMap(reloaded, "mithril", 20, 21);
+  assert.equal(cell.colorIndex, 21);
+  assert.equal(cell.color, palette[21]);
+
+  const publicState = grid.sanitizePublicState({
+    revision: 1,
+    openedByMaterial: { mithril: { "20,21": cell } }
+  });
+  assert.equal(publicState.openedByMaterial.mithril["20,21"].colorIndex, 21);
+  assert.equal(publicState.openedByMaterial.mithril["20,21"].color, palette[21]);
+});
+
+test("applying a library pattern to one metal preserves every other metal grid", () => {
+  const sourcePalette = grid.normalizeMaterialPalette("iron", null, 11);
+  const destinationPalette = grid.normalizeMaterialPalette("steel", null, 6);
+  const starting = grid.normalizePrivateMap({
+    seedByMaterial: { iron: "iron-before", steel: "steel-stays", silver: "silver-stays" },
+    generationByMaterial: {
+      iron: { colorCount: 4 },
+      steel: { colorCount: 6 },
+      silver: { colorCount: 4 }
+    },
+    paletteByMaterial: { steel: destinationPalette },
+    overridesByMaterial: { steel: { "4,5": {
+      x: 4, y: 5, color: destinationPalette[2], colorIndex: 2, result: "Kept", itemType: "sword", manual: true
+    } } }
+  }, "fallback");
+  const source = grid.normalizePrivateMap({
+    seedByMaterial: { iron: "pattern-seed" },
+    generationByMaterial: { iron: { colorCount: 11, profile: "soft" } },
+    paletteByMaterial: { iron: sourcePalette },
+    overridesByMaterial: {}
+  }, "fallback");
+  const library = grid.savePatternToLibrary([], source, "iron", "Eleven shades");
+  const applied = grid.applyLibraryPatternToMaterial(starting, library[0], "steel");
+
+  assert.equal(grid.getMaterialSeed(applied, "steel"), "pattern-seed");
+  assert.equal(grid.getMaterialSeed(applied, "iron"), "iron-before");
+  assert.equal(grid.getMaterialSeed(applied, "silver"), "silver-stays");
+  assert.equal(grid.getMaterialGeneration(applied, "steel").colorCount, 11);
+  assert.equal(grid.getMaterialPalette(applied, "steel").length, 11);
+  assert.equal(grid.getMaterialSeed(applied, "steel"), "pattern-seed");
+  assert.equal(applied.overridesByMaterial.steel["4,5"], undefined);
+  assert.equal(applied.overridesByMaterial.iron["4,5"], undefined);
+  assert.equal(grid.getMaterialSeed(applied, "silver"), grid.getMaterialSeed(starting, "silver"));
 });

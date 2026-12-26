@@ -5,7 +5,11 @@ const SEED_KEY = "gmPrivateGridSeed";
 const MAP_KEY = "gmPrivateGridData";
 const GRID_SIZE = 100;
 const GRID_CELLS = GRID_SIZE * GRID_SIZE;
-const PRIVATE_SCHEMA_VERSION = 2;
+const PRIVATE_SCHEMA_VERSION = 3;
+const PATTERN_LIBRARY_KEY = "gmPatternLibrary";
+const MAX_COLOR_COUNT = 256;
+const MAX_PATTERN_LIBRARY_ENTRIES = 200;
+const MAX_PATTERN_NAME_LENGTH = 80;
 const QUERY_STATE = `${MODULE_ID}.getGridState`;
 const QUERY_REVEAL = `${MODULE_ID}.revealCell`;
 
@@ -38,15 +42,48 @@ function isValidItemType(id) { return ITEMS.some(item => item.id === id); }
 function safeColor(value, fallback = "#7f858c") {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 }
-function normalizeMaterialPalette(materialId, rawPalette) {
+function makeExtendedPaletteColor(materialId, index) {
+  const material = getMaterial(materialId);
+  if (!material) return "#7f858c";
+  if (index < material.palette.length) return material.palette[index];
+  const baseHue = ({ iron: 215, steel: 195, silver: 220, mithril: 270 })[materialId] ?? 210;
+  const hue = (baseHue + (index - material.palette.length + 1) * 137.508) % 360;
+  const saturation = 34 + ((index * 17) % 35);
+  const lightness = 38 + ((index * 23) % 30);
+  const s = saturation / 100, l = lightness / 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const h = hue / 60;
+  const x = c * (1 - Math.abs((h % 2) - 1));
+  let rgb = [0, 0, 0];
+  if (h < 1) rgb = [c, x, 0];
+  else if (h < 2) rgb = [x, c, 0];
+  else if (h < 3) rgb = [0, c, x];
+  else if (h < 4) rgb = [0, x, c];
+  else if (h < 5) rgb = [x, 0, c];
+  else rgb = [c, 0, x];
+  const m = l - c / 2;
+  return "#" + rgb.map(value => Math.round((value + m) * 255).toString(16).padStart(2, "0")).join("");
+}
+function normalizeMaterialPalette(materialId, rawPalette, requestedCount) {
   const material = getMaterial(materialId);
   if (!material) return [];
-  return material.palette.map((fallback, index) =>
-    safeColor(Array.isArray(rawPalette) ? rawPalette[index] : null, fallback)
+  const fallbackCount = Array.isArray(rawPalette) && rawPalette.length
+    ? rawPalette.length : material.palette.length;
+  const count = Math.round(clampNumber(requestedCount ?? fallbackCount,
+    material.palette.length, 2, MAX_COLOR_COUNT, 1));
+  return Array.from({ length: count }, (_, index) =>
+    safeColor(Array.isArray(rawPalette) ? rawPalette[index] : null, makeExtendedPaletteColor(materialId, index))
   );
 }
+function getMaterialSeed(privateMap, materialId) {
+  return normalizeSeed(privateMap?.seedByMaterial?.[materialId]) || normalizeSeed(privateMap?.seed);
+}
+function getMaterialGeneration(privateMap, materialId) {
+  return normalizeGenerationSettings(privateMap?.generationByMaterial?.[materialId] ?? privateMap?.generation);
+}
 function getMaterialPalette(privateMap, materialId) {
-  return normalizeMaterialPalette(materialId, privateMap?.paletteByMaterial?.[materialId]);
+  const settings = getMaterialGeneration(privateMap, materialId);
+  return normalizeMaterialPalette(materialId, privateMap?.paletteByMaterial?.[materialId], settings.colorCount);
 }
 
 function makeSeed() {
@@ -111,7 +148,7 @@ function normalizeGenerationSettings(rawSettings) {
     edgeDetail: clampNumber(raw.edgeDetail, GENERATION_DEFAULTS.edgeDetail, 0, 8, 0.5),
     detailScale: clampNumber(raw.detailScale, GENERATION_DEFAULTS.detailScale, 4, 20, 1),
     stretch: clampNumber(raw.stretch, GENERATION_DEFAULTS.stretch, 1, 3, 0.1),
-    colorCount: Math.round(clampNumber(raw.colorCount, GENERATION_DEFAULTS.colorCount, 2, 4, 1))
+    colorCount: Math.round(clampNumber(raw.colorCount, GENERATION_DEFAULTS.colorCount, 2, MAX_COLOR_COUNT, 1))
   };
 }
 
@@ -235,7 +272,7 @@ function generateCell(seed, materialId, x, y, generationSettings = GENERATION_DE
   const material = getMaterial(materialId);
   if (!material || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return null;
-  const palette = normalizeMaterialPalette(materialId, generationSettings?.palette);
+  const palette = normalizeMaterialPalette(materialId, generationSettings?.palette, generationSettings?.colorCount);
   const colorIndex = colorResolver
     ? colorResolver(x, y)
     : getPatchColorIndex(seed, material.id, x, y, generationSettings);
@@ -246,61 +283,86 @@ function generateCell(seed, materialId, x, y, generationSettings = GENERATION_DE
     result: material.label + ": " + item.label, itemType: item.id
   };
 }
-function normalizeCell(cell, materialId, x, y) {
+function normalizeCell(cell, materialId, x, y, paletteLength = MAX_COLOR_COUNT) {
   const material = getMaterial(materialId);
   if (!material || !isPlainObject(cell) || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return null;
   return {
     x, y,
     color: safeColor(cell.color, material.palette[0]),
-    colorIndex: Number.isInteger(cell.colorIndex) && cell.colorIndex >= 0 && cell.colorIndex < material.palette.length ? cell.colorIndex : null,
+    colorIndex: Number.isInteger(cell.colorIndex) && cell.colorIndex >= 0 && cell.colorIndex < paletteLength ? cell.colorIndex : null,
     result: String(cell.result ?? "").slice(0, 160),
     itemType: isValidItemType(cell.itemType) ? cell.itemType : ITEMS[0].id
   };
 }
 function normalizePrivateMap(rawMap, seed) {
+  const mapSeed = normalizeSeed(rawMap?.seed) || normalizeSeed(seed);
+  const baseGeneration = normalizeGenerationSettings(rawMap?.generation);
   const normalized = {
     schemaVersion: PRIVATE_SCHEMA_VERSION,
-    seed: normalizeSeed(seed),
-    generation: normalizeGenerationSettings(rawMap?.generation),
-    paletteByMaterial: Object.fromEntries(MATERIALS.map(m => [m.id, [...m.palette]])),
-    overridesByMaterial: Object.fromEntries(MATERIALS.map(m => [m.id, {}]))
+    seed: mapSeed,
+    generation: baseGeneration,
+    seedByMaterial: Object.fromEntries(MATERIALS.map(material => [
+      material.id, normalizeSeed(rawMap?.seedByMaterial?.[material.id]) || mapSeed
+    ])),
+    generationByMaterial: Object.fromEntries(MATERIALS.map(material => [
+      material.id, normalizeGenerationSettings(rawMap?.generationByMaterial?.[material.id] ?? rawMap?.generation)
+    ])),
+    paletteByMaterial: {},
+    overridesByMaterial: Object.fromEntries(MATERIALS.map(material => [material.id, {}]))
   };
-  if (!isPlainObject(rawMap)) return normalized;
-  for (const material of MATERIALS) {
-    normalized.paletteByMaterial[material.id] = normalizeMaterialPalette(material.id, rawMap.paletteByMaterial?.[material.id]);
-  }
-
-  // New compact format: keep only manually edited cells.
-  if (isPlainObject(rawMap.overridesByMaterial)) {
+  if (!isPlainObject(rawMap)) {
     for (const material of MATERIALS) {
-      const source = rawMap.overridesByMaterial[material.id];
-      if (!isPlainObject(source)) continue;
-      for (const [key, value] of Object.entries(source)) {
-        const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
-        if (!match) continue;
-        const x = Number(match[1]), y = Number(match[2]);
-        const cell = normalizeCell(value, material.id, x, y);
-        if (cell) normalized.overridesByMaterial[material.id][`${x},${y}`] = cell;
-      }
+      normalized.paletteByMaterial[material.id] = normalizeMaterialPalette(
+        material.id, null, normalized.generationByMaterial[material.id].colorCount
+      );
     }
     return normalized;
   }
 
-  // Migrate old full maps. Deterministic cells are regenerated from seed;
-  // only manual overrides need to survive in persistent client storage.
+  for (const material of MATERIALS) {
+    normalized.paletteByMaterial[material.id] = normalizeMaterialPalette(
+      material.id,
+      rawMap.paletteByMaterial?.[material.id],
+      normalized.generationByMaterial[material.id].colorCount
+    );
+  }
+
+  const normalizeOverrides = (material, source) => {
+    if (!isPlainObject(source)) return;
+    const palette = normalized.paletteByMaterial[material.id];
+    let accepted = 0;
+    for (const [key, value] of Object.entries(source)) {
+      if (accepted >= GRID_CELLS) break;
+      const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
+      if (!match) continue;
+      const x = Number(match[1]), y = Number(match[2]);
+      if (x >= GRID_SIZE || y >= GRID_SIZE) continue;
+      const cell = normalizeCell(value, material.id, x, y, palette.length);
+      if (!cell) continue;
+      if (Number.isInteger(cell.colorIndex)) cell.color = palette[cell.colorIndex];
+      cell.manual = true;
+      normalized.overridesByMaterial[material.id][x + "," + y] = cell;
+      accepted++;
+    }
+  };
+
+  if (isPlainObject(rawMap.overridesByMaterial)) {
+    for (const material of MATERIALS) {
+      normalizeOverrides(material, rawMap.overridesByMaterial[material.id]);
+    }
+    return normalized;
+  }
+
   if (isPlainObject(rawMap.cellsByMaterial)) {
     for (const material of MATERIALS) {
       const source = rawMap.cellsByMaterial[material.id];
       if (!isPlainObject(source)) continue;
+      const manual = {};
       for (const [key, value] of Object.entries(source)) {
-        if (!isPlainObject(value) || value.manual !== true) continue;
-        const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
-        if (!match) continue;
-        const x = Number(match[1]), y = Number(match[2]);
-        const cell = normalizeCell(value, material.id, x, y);
-        if (cell) normalized.overridesByMaterial[material.id][`${x},${y}`] = cell;
+        if (value?.manual === true) manual[key] = value;
       }
+      normalizeOverrides(material, manual);
     }
   }
   return normalized;
@@ -346,6 +408,116 @@ function sanitizePublicState(rawState) {
   }
   return result;
 }
+
+function normalizePatternLibrary(rawLibrary) {
+  if (!Array.isArray(rawLibrary)) return [];
+  const normalized = [];
+  for (const raw of rawLibrary) {
+    if (!isPlainObject(raw) || normalized.length >= MAX_PATTERN_LIBRARY_ENTRIES) break;
+    const name = String(raw.name ?? "").trim().slice(0, MAX_PATTERN_NAME_LENGTH);
+    const targetType = raw.targetType === "attributes" ? "attributes" : "material";
+    const material = targetType === "material" ? getMaterial(raw.materialId) : null;
+    if (!name || (targetType === "material" && !material)) continue;
+
+    if (targetType === "attributes") {
+      const targetId = String(raw.targetId ?? "").trim().slice(0, 80);
+      const seed = normalizeSeed(raw.seed);
+      if (!targetId || !seed) continue;
+      normalized.push({
+        id: String(raw.id ?? "pattern-" + normalized.length).slice(0, 80),
+        name, targetType, targetId, seed,
+        createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : 0,
+        payload: isPlainObject(raw.payload) ? raw.payload : {}
+      });
+      continue;
+    }
+
+    const generation = normalizeGenerationSettings(raw.generation);
+    const seed = normalizeSeed(raw.seed);
+    if (!seed) continue;
+    const palette = normalizeMaterialPalette(material.id, raw.palette, generation.colorCount);
+    const overrides = {};
+    if (isPlainObject(raw.overrides)) {
+      let accepted = 0;
+      for (const [key, value] of Object.entries(raw.overrides)) {
+        if (accepted >= GRID_CELLS) break;
+        const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
+        if (!match) continue;
+        const x = Number(match[1]), y = Number(match[2]);
+        if (x >= GRID_SIZE || y >= GRID_SIZE) continue;
+        const cell = normalizeCell(value, material.id, x, y, palette.length);
+        if (!cell) continue;
+        if (Number.isInteger(cell.colorIndex)) cell.color = palette[cell.colorIndex];
+        cell.manual = true;
+        overrides[key] = cell;
+        accepted++;
+      }
+    }
+    normalized.push({
+      id: String(raw.id ?? "pattern-" + normalized.length).slice(0, 80),
+      name, targetType, materialId: material.id, seed, generation, palette, overrides,
+      createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : 0
+    });
+  }
+  return normalized;
+}
+function savePatternToLibrary(rawLibrary, privateMap, materialId, rawName) {
+  const name = String(rawName ?? "").trim().slice(0, MAX_PATTERN_NAME_LENGTH);
+  if (!name) throw new Error("Укажи название паттерна перед сохранением.");
+  if (!getMaterial(materialId) || !privateMap) throw new Error("Не удалось определить текущую сетку материала.");
+  const library = normalizePatternLibrary(rawLibrary);
+  if (library.some(entry =>
+    entry.targetType === "material" &&
+    entry.name.localeCompare(name, "ru", { sensitivity: "accent" }) === 0
+  )) {
+    throw new Error("Паттерн с таким названием уже есть в библиотеке.");
+  }
+  if (library.length >= MAX_PATTERN_LIBRARY_ENTRIES) {
+    throw new Error("Библиотека заполнена. Максимум " + MAX_PATTERN_LIBRARY_ENTRIES + " паттернов.");
+  }
+  const palette = getMaterialPalette(privateMap, materialId);
+  const overrides = {};
+  for (const [key, cell] of Object.entries(privateMap.overridesByMaterial?.[materialId] ?? {})) {
+    if (Object.keys(overrides).length >= GRID_CELLS) break;
+    overrides[key] = cell;
+  }
+  const pattern = {
+    id: makeSeed(),
+    name,
+    targetType: "material",
+    materialId,
+    seed: getMaterialSeed(privateMap, materialId),
+    generation: getMaterialGeneration(privateMap, materialId),
+    palette,
+    overrides,
+    createdAt: Date.now()
+  };
+  if (!pattern.seed) throw new Error("У текущего материала нет применённого seed.");
+  return [...library, pattern];
+}
+function applyLibraryPatternToMaterial(privateMap, rawPattern, targetMaterialId) {
+  const pattern = normalizePatternLibrary([rawPattern])[0];
+  if (!privateMap || !pattern || pattern.targetType !== "material" || !getMaterial(targetMaterialId)) {
+    throw new Error("Невозможно применить выбранный паттерн к этому материалу.");
+  }
+  const nextMap = {
+    ...privateMap,
+    seed: pattern.seed,
+    generation: pattern.generation,
+    seedByMaterial: { ...(privateMap.seedByMaterial ?? {}), [targetMaterialId]: pattern.seed },
+    generationByMaterial: { ...(privateMap.generationByMaterial ?? {}), [targetMaterialId]: pattern.generation },
+    paletteByMaterial: { ...(privateMap.paletteByMaterial ?? {}), [targetMaterialId]: [...pattern.palette] },
+    overridesByMaterial: {
+      ...(privateMap.overridesByMaterial ?? {}),
+      [targetMaterialId]: JSON.parse(JSON.stringify(pattern.overrides))
+    }
+  };
+  return normalizePrivateMap(nextMap, pattern.seed);
+}
+function deletePatternFromLibrary(rawLibrary, patternId) {
+  return normalizePatternLibrary(rawLibrary).filter(pattern => pattern.id !== patternId);
+}
+
 function isCellAlreadyOpened(state, materialId, x, y) {
   if (!getMaterial(materialId) || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return false;
@@ -380,13 +552,13 @@ function getCellFromPrivateMap(privateMap, materialId, x, y, colorResolver = nul
   const palette = getMaterialPalette(privateMap, materialId);
   const override = privateMap.overridesByMaterial?.[materialId]?.[key];
   if (override) {
-    const cell = normalizeCell(override, materialId, x, y);
+    const cell = normalizeCell(override, materialId, x, y, palette.length);
     if (cell && Number.isInteger(cell.colorIndex)) cell.color = palette[cell.colorIndex];
     return cell;
   }
   return generateCell(
-    privateMap.seed, materialId, x, y,
-    { ...privateMap.generation, palette }, colorResolver
+    getMaterialSeed(privateMap, materialId), materialId, x, y,
+    { ...getMaterialGeneration(privateMap, materialId), palette }, colorResolver
   );
 }
 
@@ -394,8 +566,9 @@ function buildPrivateGridSnapshot(privateMap, materialId) {
   const material = getMaterial(materialId);
   if (!privateMap || !material) return {};
   const palette = getMaterialPalette(privateMap, materialId);
-  const settings = { ...privateMap.generation, palette };
-  const resolver = createPatchColorResolver(privateMap.seed, materialId, settings);
+  const settings = { ...getMaterialGeneration(privateMap, materialId), palette };
+  const materialSeed = getMaterialSeed(privateMap, materialId);
+  const resolver = createPatchColorResolver(materialSeed, materialId, settings);
   const overrides = privateMap.overridesByMaterial?.[materialId] ?? {};
   const cells = {};
   for (let y = 0; y < GRID_SIZE; y++) {
@@ -404,10 +577,10 @@ function buildPrivateGridSnapshot(privateMap, materialId) {
       const override = overrides[key];
       let cell;
       if (override) {
-        cell = normalizeCell(override, materialId, x, y);
+        cell = normalizeCell(override, materialId, x, y, palette.length);
         if (cell && Number.isInteger(cell.colorIndex)) cell.color = palette[cell.colorIndex];
       } else {
-        cell = generateCell(privateMap.seed, materialId, x, y, settings, resolver);
+        cell = generateCell(materialSeed, materialId, x, y, settings, resolver);
       }
       if (cell) cells[key] = cell;
     }
@@ -420,7 +593,7 @@ function applyBrushStamp(privateMap, materialId, centerX, centerY, brushSize, co
   if (!privateMap || !material || !Number.isInteger(centerX) || !Number.isInteger(centerY)) return privateMap;
   const size = clampNumber(brushSize, 1, 1, 15, 1);
   const palette = getMaterialPalette(privateMap, materialId);
-  const resolver = colorResolver || createPatchColorResolver(privateMap.seed, materialId, { ...privateMap.generation, palette });
+  const resolver = colorResolver || createPatchColorResolver(getMaterialSeed(privateMap, materialId), materialId, { ...getMaterialGeneration(privateMap, materialId), palette });
   const selectedIndex = Math.round(clampNumber(colorIndex, 0, 0, palette.length - 1, 1));
   const nextMap = {
     ...privateMap,
@@ -615,6 +788,10 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, SEED_KEY, {
     name: "Секретный seed (GM)", scope: "client", config: false, type: String, default: ""
   });
+  game.settings.register(MODULE_ID, PATTERN_LIBRARY_KEY, {
+    name: "Библиотека паттернов GM", scope: "client", config: false,
+    type: Array, default: []
+  });
   game.settings.register(MODULE_ID, MAP_KEY, {
     name: "Приватная карта GM", scope: "client", config: false, type: Object,
     default: { schemaVersion: PRIVATE_SCHEMA_VERSION, seed: "", overridesByMaterial: {} }
@@ -736,7 +913,6 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._material = materialSelect.value;
         this._draw(canvas); this._updateLabels();
         this._refreshMaterialPalette?.();
-        this._scheduleGenerationPreview?.();
       };
     }
     if (itemSelect) {
@@ -769,14 +945,19 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const detailScaleInput = editor.querySelector("#forge-detail-scale");
     const stretchInput = editor.querySelector("#forge-stretch");
     const colorCountInput = editor.querySelector("#forge-color-count");
-    const paletteInputs = Array.from(editor.querySelectorAll("[data-forge-palette-index]"));
+    const paletteContainer = editor.querySelector("#forge-palette-swatches");
     const previewCanvas = editor.querySelector("#forge-generation-preview-canvas");
     const previewStatus = editor.querySelector("#forge-preview-status");
     const previewButton = editor.querySelector("#forge-preview-refresh");
     const showGridButton = editor.querySelector("#forge-open-grid-btn");
     const brushModeButton = editor.querySelector("#forge-brush-mode-btn");
-    const brushSizeInput = editor.querySelector("#forge-brush-size");
     const brushColorSelect = editor.querySelector("#forge-brush-color-index");
+    const libraryNameInput = editor.querySelector("#forge-pattern-name");
+    const librarySelect = editor.querySelector("#forge-pattern-library-list");
+    const librarySaveButton = editor.querySelector("#forge-pattern-save");
+    const libraryApplyButton = editor.querySelector("#forge-pattern-apply");
+    const libraryDeleteButton = editor.querySelector("#forge-pattern-delete");
+    const libraryStatus = editor.querySelector("#forge-pattern-library-status");
 
     toolsPanel.hidden = true;
     toolsToggle.setAttribute("aria-expanded", "false");
@@ -788,18 +969,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       toolsToggle.textContent = expanded ? "Инструменты GM ▲" : "Инструменты GM ▼";
     };
 
-    seedInput.value = privateGridCache?.seed || game.settings.get(MODULE_ID, SEED_KEY) || "";
-    const savedSettings = normalizeGenerationSettings(privateGridCache?.generation);
-    profileInput.value = savedSettings.profile;
-    patchScaleInput.value = savedSettings.patchScale;
-    roughnessInput.value = savedSettings.edgeRoughness;
-    detailInput.value = savedSettings.edgeDetail;
-    detailScaleInput.value = savedSettings.detailScale;
-    stretchInput.value = savedSettings.stretch;
-    colorCountInput.value = savedSettings.colorCount;
-    brushModeButton.textContent = "Кисть ВЫКЛ";
-    showGridButton.textContent = "Показать всю сетку GM";
-
+    let paletteDraft = [];
+    const materialId = () => this._material || MATERIALS[0].id;
+    const getLibrary = () => normalizePatternLibrary(game.settings.get(MODULE_ID, PATTERN_LIBRARY_KEY));
     const readSettings = () => normalizeGenerationSettings({
       profile: profileInput.value,
       patchScale: patchScaleInput.value,
@@ -809,10 +981,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       stretch: stretchInput.value,
       colorCount: colorCountInput.value
     });
-    const readPalette = () => normalizeMaterialPalette(
-      this._material || MATERIALS[0].id,
-      paletteInputs.map(input => input.value)
-    );
+    const readPalette = () => {
+      const inputs = Array.from(paletteContainer.querySelectorAll("[data-forge-palette-index]"));
+      const raw = inputs.map(input => input.value);
+      return normalizeMaterialPalette(materialId(), raw.length ? raw : paletteDraft, readSettings().colorCount);
+    };
     const updateValueLabels = settings => {
       editor.querySelector("#forge-patch-scale-value").textContent = settings.patchScale + " клеток";
       editor.querySelector("#forge-edge-roughness-value").textContent = settings.edgeRoughness.toFixed(1);
@@ -820,20 +993,36 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       editor.querySelector("#forge-detail-scale-value").textContent = settings.detailScale + " клеток";
       editor.querySelector("#forge-stretch-value").textContent = settings.stretch.toFixed(1) + "×";
     };
-    const updatePaletteInputs = () => {
-      const materialId = this._material || MATERIALS[0].id;
-      const palette = getMaterialPalette(privateGridCache, materialId);
-      for (const input of paletteInputs) {
-        const index = Number(input.dataset.forgePaletteIndex);
-        input.value = palette[index] || getMaterial(materialId).palette[index];
+    const renderPaletteInputs = (sourcePalette = paletteDraft, requestedCount = readSettings().colorCount) => {
+      const count = Math.round(clampNumber(requestedCount, 4, 2, MAX_COLOR_COUNT, 1));
+      paletteDraft = normalizeMaterialPalette(materialId(), sourcePalette, count);
+      paletteContainer.replaceChildren();
+      for (let index = 0; index < count; index++) {
+        const label = document.createElement("label");
+        label.className = "forge-palette-color";
+        const text = document.createElement("span");
+        text.textContent = "Цвет " + (index + 1);
+        const input = document.createElement("input");
+        input.type = "color";
+        input.dataset.forgePaletteIndex = String(index);
+        input.value = paletteDraft[index];
+        input.title = "Цветовой индекс " + index;
+        input.addEventListener("input", () => {
+          paletteDraft[index] = input.value;
+          schedulePreview();
+        });
+        input.addEventListener("change", () => {
+          paletteDraft[index] = input.value;
+          schedulePreview();
+        });
+        label.append(text, input);
+        paletteContainer.append(label);
       }
     };
     const updateBrushPalette = () => {
-      const materialId = this._material || MATERIALS[0].id;
-      const activeColorCount = clampNumber(privateGridCache?.generation?.colorCount, 4, 2, 4, 1);
-      const palette = getMaterialPalette(privateGridCache, materialId).slice(0, activeColorCount);
+      const palette = getMaterialPalette(privateGridCache, materialId());
       const oldValue = Number(brushColorSelect.value || 0);
-      brushColorSelect.innerHTML = "";
+      brushColorSelect.replaceChildren();
       palette.forEach((color, index) => {
         const option = document.createElement("option");
         option.value = String(index);
@@ -842,8 +1031,63 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       });
       brushColorSelect.value = String(Math.min(oldValue, palette.length - 1));
     };
-    this._refreshBrushPalette = updateBrushPalette;
-    this._refreshMaterialPalette = () => { updatePaletteInputs(); updateBrushPalette(); };
+    const setEditorToMaterial = (map, useSavedMap = true) => {
+      const target = materialId();
+      const seed = useSavedMap ? getMaterialSeed(map, target) : map.seed;
+      const settings = useSavedMap ? getMaterialGeneration(map, target) : map.generation;
+      seedInput.value = seed || "";
+      profileInput.value = settings.profile;
+      patchScaleInput.value = settings.patchScale;
+      roughnessInput.value = settings.edgeRoughness;
+      detailInput.value = settings.edgeDetail;
+      detailScaleInput.value = settings.detailScale;
+      stretchInput.value = settings.stretch;
+      colorCountInput.value = settings.colorCount;
+      const palette = useSavedMap ? getMaterialPalette(map, target) : map.palette;
+      renderPaletteInputs(palette, settings.colorCount);
+      updateValueLabels(settings);
+      updateBrushPalette();
+    };
+    const updateLibraryList = selectedId => {
+      const library = getLibrary();
+      librarySelect.replaceChildren();
+      for (const pattern of library) {
+        if (pattern.targetType !== "material") continue;
+        const option = document.createElement("option");
+        option.value = pattern.id;
+        const material = getMaterial(pattern.materialId);
+        const date = pattern.createdAt ? new Date(pattern.createdAt).toLocaleDateString() : "";
+        option.textContent = (material?.label || pattern.materialId) + " · " + pattern.name +
+          (date ? " · " + date : "");
+        librarySelect.append(option);
+      }
+      if (selectedId && library.some(pattern => pattern.id === selectedId)) {
+        librarySelect.value = selectedId;
+      }
+      libraryApplyButton.disabled = librarySelect.options.length === 0;
+      libraryDeleteButton.disabled = librarySelect.options.length === 0;
+      if (libraryStatus) {
+        libraryStatus.textContent = librarySelect.options.length
+          ? "Сохранено паттернов: " + librarySelect.options.length
+          : "Библиотека пока пуста.";
+      }
+    };
+    const findSelectedPattern = () => getLibrary().find(pattern =>
+      pattern.id === librarySelect.value && pattern.targetType === "material"
+    ) ?? null;
+    const loadPatternIntoPreview = pattern => {
+      if (!pattern) return;
+      seedInput.value = pattern.seed;
+      profileInput.value = pattern.generation.profile;
+      patchScaleInput.value = pattern.generation.patchScale;
+      roughnessInput.value = pattern.generation.edgeRoughness;
+      detailInput.value = pattern.generation.edgeDetail;
+      detailScaleInput.value = pattern.generation.detailScale;
+      stretchInput.value = pattern.generation.stretch;
+      colorCountInput.value = pattern.generation.colorCount;
+      renderPaletteInputs(pattern.palette, pattern.generation.colorCount);
+      renderPreview();
+    };
 
     const renderPreview = () => {
       if (this._previewTimer) window.clearTimeout(this._previewTimer);
@@ -853,22 +1097,27 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         seed = makeSeed();
         seedInput.value = seed;
       }
-      const materialId = this._material || MATERIALS[0].id;
+      const targetMaterialId = materialId();
       const settings = readSettings();
       const palette = readPalette();
       try {
-        renderPatternPreview(previewCanvas, seed, materialId, settings, palette);
-        this._generationPreviewSignature = JSON.stringify({ seed, materialId, settings, palette });
+        renderPatternPreview(previewCanvas, seed, targetMaterialId, settings, palette);
+        this._generationPreviewSignature = JSON.stringify({
+          seed, materialId: targetMaterialId, settings, palette
+        });
         updateValueLabels(settings);
         if (previewStatus) {
-          previewStatus.textContent = "Предпросмотр готов · " + getMaterial(materialId).label +
-            " · " + seed.slice(0, 12) + (seed.length > 12 ? "…" : "");
+          previewStatus.textContent = "Предпросмотр готов · " + getMaterial(targetMaterialId).label +
+            " · " + seed.slice(0, 12) + (seed.length > 12 ? "…" : "") +
+            " · цветов: " + palette.length;
         }
         generate.disabled = false;
+        libraryApplyButton.disabled = !findSelectedPattern();
       } catch (error) {
         console.error("[Fantasy Forge] Generation preview failed.", error);
         if (previewStatus) previewStatus.textContent = "Не удалось построить предпросмотр.";
         generate.disabled = true;
+        libraryApplyButton.disabled = true;
       }
     };
     const schedulePreview = () => {
@@ -878,11 +1127,36 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     this._scheduleGenerationPreview = schedulePreview;
 
-    const generationInputs = [
+    const loadCurrentMaterialSettings = () => {
+      setEditorToMaterial(privateGridCache, true);
+      renderPreview();
+    };
+    this._refreshMaterialPalette = loadCurrentMaterialSettings;
+    this._refreshBrushPalette = updateBrushPalette;
+
+    setEditorToMaterial(privateGridCache, true);
+    brushModeButton.textContent = "Кисть ВЫКЛ";
+    showGridButton.textContent = "Показать всю сетку GM";
+
+    colorCountInput.addEventListener("input", () => {
+      const currentInputs = Array.from(paletteContainer.querySelectorAll("[data-forge-palette-index]"));
+      const oldPalette = currentInputs.map(input => input.value);
+      const newCount = normalizeGenerationSettings({ colorCount: colorCountInput.value }).colorCount;
+      renderPaletteInputs(oldPalette, newCount);
+      schedulePreview();
+    });
+    colorCountInput.addEventListener("change", () => {
+      const currentInputs = Array.from(paletteContainer.querySelectorAll("[data-forge-palette-index]"));
+      const oldPalette = currentInputs.map(input => input.value);
+      const settings = readSettings();
+      colorCountInput.value = settings.colorCount;
+      renderPaletteInputs(oldPalette, settings.colorCount);
+      schedulePreview();
+    });
+    for (const input of [
       seedInput, profileInput, patchScaleInput, roughnessInput,
-      detailInput, detailScaleInput, stretchInput, colorCountInput, ...paletteInputs
-    ];
-    for (const input of generationInputs) {
+      detailInput, detailScaleInput, stretchInput
+    ]) {
       input.addEventListener("input", schedulePreview);
       input.addEventListener("change", schedulePreview);
     }
@@ -899,9 +1173,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._gmGridCache = null;
         this._edit = false;
         brushModeButton.textContent = "Кисть ВЫКЛ";
-        showGridButton.textContent = this._gmRevealAll
-          ? "Скрыть полную сетку GM"
-          : "Показать всю сетку GM";
+        showGridButton.textContent = this._gmRevealAll ? "Скрыть полную сетку GM" : "Показать всю сетку GM";
         this._draw(this.element.querySelector("#forge-grid-canvas"));
       } catch (error) {
         console.error("[Fantasy Forge] Could not show private grid.", error);
@@ -926,10 +1198,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         renderPreview();
         return ui.notifications.info("Создан новый seed. Проверь предпросмотр и нажми генерацию ещё раз.");
       }
+      const targetMaterialId = materialId();
       const settings = readSettings();
-      const materialId = this._material || MATERIALS[0].id;
       const palette = readPalette();
-      const signature = JSON.stringify({ seed, materialId, settings, palette });
+      const signature = JSON.stringify({ seed, materialId: targetMaterialId, settings, palette });
       if (signature !== this._generationPreviewSignature) {
         renderPreview();
         return ui.notifications.info("Предпросмотр обновлён. Проверь рисунок и нажми генерацию ещё раз.");
@@ -946,24 +1218,22 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
 
       try {
-        const paletteByMaterial = Object.fromEntries(MATERIALS.map(material => [
-          material.id, getMaterialPalette(privateGridCache, material.id)
-        ]));
-        paletteByMaterial[materialId] = palette;
-        const sameSeed = privateGridCache?.seed === seed;
-        const sameGenerationSettings = sameSeed && JSON.stringify(privateGridCache?.generation) === JSON.stringify(settings);
-        const nextMap = {
-          schemaVersion: PRIVATE_SCHEMA_VERSION,
-          seed,
-          generation: settings,
-          paletteByMaterial,
-          overridesByMaterial: sameSeed
-            ? foundry.utils.deepClone(privateGridCache.overridesByMaterial)
-            : Object.fromEntries(MATERIALS.map(material => [material.id, {}]))
-        };
+        const oldMap = privateGridCache;
+        const nextMap = foundry.utils.deepClone(privateGridCache);
+        const sameSeed = getMaterialSeed(oldMap, targetMaterialId) === seed;
+        const sameGenerationSettings = JSON.stringify(getMaterialGeneration(oldMap, targetMaterialId)) === JSON.stringify(settings);
+        nextMap.seed = seed;
+        nextMap.generation = settings;
+        nextMap.seedByMaterial[targetMaterialId] = seed;
+        nextMap.generationByMaterial[targetMaterialId] = settings;
+        nextMap.paletteByMaterial[targetMaterialId] = palette;
+        nextMap.overridesByMaterial[targetMaterialId] = sameSeed
+          ? foundry.utils.deepClone(oldMap.overridesByMaterial?.[targetMaterialId] ?? {})
+          : {};
+
         await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
         await game.settings.set(MODULE_ID, SEED_KEY, seed);
-        privateGridCache = nextMap;
+        privateGridCache = normalizePrivateMap(nextMap, seed);
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
@@ -977,19 +1247,18 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           await game.settings.set(MODULE_ID, STATE_KEY, nextState);
           this.constructor.updateSharedState(nextState);
           broadcastGridChanged();
-        } else if (sameGenerationSettings) {
+        } else if (sameSeed && sameGenerationSettings) {
           const nextState = getStoredPublicState();
-          const openedCells = nextState.openedByMaterial[materialId];
-          const oldPalette = getMaterialPalette(privateGridCache, materialId);
+          const openedCells = nextState.openedByMaterial[targetMaterialId];
           let changedPublicColors = false;
+          const previousPalette = getMaterialPalette(oldMap, targetMaterialId);
           for (const [key, oldCell] of Object.entries(openedCells)) {
-            const match = /^(\\d+),(\\d+)$/.exec(key);
+            const match = /^(\d+),(\d+)$/.exec(key);
             if (!match) continue;
             const oldIndex = Number.isInteger(oldCell.colorIndex)
-              ? oldCell.colorIndex
-              : oldPalette.indexOf(oldCell.color);
+              ? oldCell.colorIndex : previousPalette.indexOf(oldCell.color);
             if (oldIndex < 0 || oldIndex >= palette.length) continue;
-            const cell = getCellFromPrivateMap(nextMap, materialId, Number(match[1]), Number(match[2]));
+            const cell = getCellFromPrivateMap(privateGridCache, targetMaterialId, Number(match[1]), Number(match[2]));
             if (cell) {
               openedCells[key] = cell;
               changedPublicColors = true;
@@ -1004,16 +1273,84 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         }
 
         this._draw(this.element.querySelector("#forge-grid-canvas"));
+        updateLibraryList();
+        renderPreview();
         ui.notifications.info(resetOpened
-          ? "Новая сетка создана. Все ранее открытые клетки закрыты."
-          : "Новая сетка создана. Ранее открытые клетки сохранены.");
+          ? "Новая сетка материала создана. Все ранее открытые клетки закрыты."
+          : "Новая сетка материала создана. Ранее открытые клетки сохранены.");
       } catch (error) {
         console.error("[Fantasy Forge] Private grid regeneration failed.", error);
         ui.notifications.error("Не удалось пересоздать скрытую сетку.");
       }
     };
 
-    updatePaletteInputs();
+    librarySaveButton.onclick = async () => {
+      try {
+        const map = await ensurePrivateGrid();
+        const updated = savePatternToLibrary(
+          game.settings.get(MODULE_ID, PATTERN_LIBRARY_KEY),
+          map, materialId(), libraryNameInput.value
+        );
+        await game.settings.set(MODULE_ID, PATTERN_LIBRARY_KEY, updated);
+        libraryNameInput.value = "";
+        updateLibraryList(updated[updated.length - 1].id);
+        ui.notifications.info("Паттерн сохранён в приватную библиотеку GM.");
+      } catch (error) {
+        ui.notifications.warn(error?.message || "Не удалось сохранить паттерн.");
+      }
+    };
+    librarySelect.onchange = () => loadPatternIntoPreview(findSelectedPattern());
+
+    libraryApplyButton.onclick = async () => {
+      const pattern = findSelectedPattern();
+      if (!pattern) return ui.notifications.warn("Выбери паттерн из библиотеки.");
+      const targetMaterialId = materialId();
+      const expectedSignature = JSON.stringify({
+        seed: pattern.seed,
+        materialId: targetMaterialId,
+        settings: pattern.generation,
+        palette: normalizeMaterialPalette(targetMaterialId, pattern.palette, pattern.generation.colorCount)
+      });
+      if (this._generationPreviewSignature !== expectedSignature) {
+        loadPatternIntoPreview(pattern);
+        return ui.notifications.info("Предпросмотр паттерна загружен. Проверь его и нажми копирование ещё раз.");
+      }
+      const confirmed = window.confirm(
+        "Скопировать паттерн «" + pattern.name + "» в сетку «" +
+        getMaterial(targetMaterialId).label + "»? Seed и ручные изменения этой сетки будут заменены."
+      );
+      if (!confirmed) return;
+      try {
+        const nextMap = applyLibraryPatternToMaterial(await ensurePrivateGrid(), pattern, targetMaterialId);
+        await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
+        await game.settings.set(MODULE_ID, SEED_KEY, pattern.seed);
+        privateGridCache = nextMap;
+        this._gmGridCache = null;
+        this._gmRevealAll = false;
+        this._edit = false;
+        setEditorToMaterial(nextMap, true);
+        showGridButton.textContent = "Показать всю сетку GM";
+        brushModeButton.textContent = "Кисть ВЫКЛ";
+        this._draw(this.element.querySelector("#forge-grid-canvas"));
+        updateLibraryList(pattern.id);
+        renderPreview();
+        ui.notifications.info("Паттерн скопирован в сетку «" + getMaterial(targetMaterialId).label + "».");
+      } catch (error) {
+        console.error("[Fantasy Forge] Pattern library apply failed.", error);
+        ui.notifications.error(error?.message || "Не удалось применить паттерн.");
+      }
+    };
+    libraryDeleteButton.onclick = async () => {
+      const pattern = findSelectedPattern();
+      if (!pattern) return;
+      if (!window.confirm("Удалить паттерн «" + pattern.name + "» из библиотеки?")) return;
+      const updated = deletePatternFromLibrary(game.settings.get(MODULE_ID, PATTERN_LIBRARY_KEY), pattern.id);
+      await game.settings.set(MODULE_ID, PATTERN_LIBRARY_KEY, updated);
+      updateLibraryList();
+      if (libraryStatus) libraryStatus.textContent = "Паттерн удалён.";
+    };
+
+    updateLibraryList();
     updateBrushPalette();
     renderPreview();
   }
@@ -1260,9 +1597,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       colorIndex: Number(this.element.querySelector("#forge-brush-color-index").value || 0),
       brushSize: Number(this.element.querySelector("#forge-brush-size").value || 1),
       resolver: createPatchColorResolver(
-        privateGridCache.seed,
+        getMaterialSeed(privateGridCache, this._material || MATERIALS[0].id),
         this._material || MATERIALS[0].id,
-        { ...privateGridCache.generation, palette: getMaterialPalette(privateGridCache, this._material || MATERIALS[0].id) }
+        { ...getMaterialGeneration(privateGridCache, this._material || MATERIALS[0].id), palette: getMaterialPalette(privateGridCache, this._material || MATERIALS[0].id) }
       ),
       changed: new Set(),
       last: null
@@ -1332,7 +1669,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       let publicChanged = false;
       for (const key of stroke.changed) {
         if (!opened[key]) continue;
-        const match = /^(\\d+),(\\d+)$/.exec(key);
+        const match = /^(\d+),(\d+)$/.exec(key);
         if (!match) continue;
         const cell = getCellFromPrivateMap(
           stroke.map, stroke.materialId, Number(match[1]), Number(match[2])
@@ -1409,8 +1746,10 @@ window.FantasyForge = {
   grid: {
     size: GRID_SIZE, hashIndex, getPatchColorIndex, createPatchColorResolver, normalizeGenerationSettings,
     GENERATION_DEFAULTS, GENERATION_PROFILES, renderPatternPreview, getSquareGridGeometry,
-    normalizeMaterialPalette, getMaterialPalette, generateCell, normalizeCell, normalizePrivateMap,
-    sanitizePublicState, getCellFromPrivateMap, buildPrivateGridSnapshot, applyBrushStamp,
+    normalizeMaterialPalette, getMaterialPalette, getMaterialSeed, getMaterialGeneration,
+    generateCell, normalizeCell, normalizePrivateMap, sanitizePublicState,
+    getCellFromPrivateMap, buildPrivateGridSnapshot, applyBrushStamp,
+    normalizePatternLibrary, savePatternToLibrary, applyLibraryPatternToMaterial, deletePatternFromLibrary,
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick, buildPublicStateAfterSeedChange
   }
 };

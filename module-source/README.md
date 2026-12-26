@@ -50,3 +50,12 @@ The GM can privately display the complete generated grid and paint it with a squ
 When the active GM has enabled the private full-grid view, ordinary clicks no longer request public reveals. The GM already sees every cell in this mode; the separate brush mode remains the only click action that edits the map. To reveal cells to players, close the private full-grid view and click normally.
 
 The client also skips requests for cells already in the shared public state. The active GM server remains authoritative and serializes reveal requests; repeated or concurrent requests for the same material/cell return the current state without incrementing revision or broadcasting another update. Reveal debug messages now include the coordinates, material, requester and revision as readable text.
+
+
+## Dynamic palettes and GM pattern library (v0.2.12)
+
+Each material has an independent seed, generation settings, palette and sparse brush overrides. Legacy maps migrate their previous shared seed/settings to each material, retaining current results. The active GM can create named library entries from an accepted material pattern; entries include the material seed, generator settings, all palette colors and GM brush overrides. The library is stored in client-scoped GM settings and is not shared with players or other GM clients.
+
+A selected library entry previews its seed/settings/colors before the GM copies it into the currently selected material grid. Applying an entry changes only that target material's seed, settings, palette and manual overrides; the other material grids remain unchanged. The data format reserves an attributes target type for a future characteristics grid.
+
+The palette editor dynamically creates one color input per configured color. It supports 2–256 colors to avoid unbounded browser DOM/memory growth while removing the previous four-color ceiling. Cell colorIndex remains stable and is independent of each palette's HEX values. The same index is used by generation, brush editing, private overrides and public revealed cells.
