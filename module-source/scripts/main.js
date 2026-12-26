@@ -582,7 +582,7 @@ function replaceMaterialGrid(privateMap, materialId, options = {}) {
     colorLabelByMaterial: { ...current.colorLabelByMaterial, [materialId]: colorLabel },
     overridesByMaterial: {
       ...current.overridesByMaterial,
-      [materialId]: changed ? {} : foundry.utils.deepClone(current.overridesByMaterial?.[materialId] ?? {})
+      [materialId]: changed ? {} : JSON.parse(JSON.stringify(current.overridesByMaterial?.[materialId] ?? {}))
     }
   };
   return { map: normalizePrivateMap(nextMap, seed), changed };
@@ -981,16 +981,55 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static PARTS = { main: { template: "modules/fantasy-forge/templates/grid.hbs" } };
 
   static updateSharedState(rawState) {
-    this.sharedState = sanitizePublicState(rawState);
+    const previous = this.sharedState ?? { openedByMaterial: {} };
+    const next = sanitizePublicState(rawState);
+    const changedCells = [];
+    let removedCells = false;
+
+    // Identify changed cells once. A normal click redraws only one cell;
+    // bulk resets/updates fall back to a full repaint.
+    for (const material of MATERIALS) {
+      const oldCells = previous.openedByMaterial?.[material.id] ?? {};
+      const newCells = next.openedByMaterial?.[material.id] ?? {};
+      for (const [key, cell] of Object.entries(newCells)) {
+        const old = oldCells[key];
+        if (!old || old.color !== cell.color || old.result !== cell.result ||
+            old.itemType !== cell.itemType || old.colorIndex !== cell.colorIndex) {
+          changedCells.push({ materialId: material.id, cell });
+        }
+      }
+      for (const key of Object.keys(oldCells)) {
+        if (!Object.prototype.hasOwnProperty.call(newCells, key)) removedCells = true;
+      }
+    }
+
+    this.sharedState = next;
     let redrawn = 0;
     for (const app of Object.values(ui.windows ?? {})) {
       if (!(app instanceof ForgeGridApp)) continue;
       const canvas = app.element?.querySelector("#forge-grid-canvas");
-      if (canvas) {
-        app._draw(canvas);
+      if (!canvas) continue;
+
+      // The active GM's private map is a separate view; public discoveries
+      // must not repaint over it.
+      if (isCurrentAuthority() && app._gmRevealAll) {
         app._updateLabels();
         redrawn++;
+        continue;
       }
+
+      const materialId = app._material || MATERIALS[0].id;
+      const relevant = changedCells
+        .filter(change => change.materialId === materialId)
+        .map(change => change.cell);
+      if (!removedCells && changedCells.length <= 64) {
+        if (relevant.length) app._drawCells(relevant);
+        app._updateLabels();
+      } else {
+        app._draw(canvas);
+        app._updateLabels();
+      }
+      redrawn++;
     }
     return redrawn;
   }
@@ -1704,6 +1743,44 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   _gridScreenY(index, geometry, view, dpr) {
     return Math.round((view.oy + (geometry.originY + index * geometry.cellSize) * view.zoom) * dpr);
+  }
+
+  _drawCells(cells) {
+    const canvas = this.element?.querySelector("#forge-grid-canvas");
+    if (!canvas?.isConnected || !Array.isArray(cells) || !cells.length) return;
+    if (isCurrentAuthority() && this._gmRevealAll) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const width = canvas.clientWidth || 700;
+    const height = canvas.clientHeight || 650;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
+    const geometry = this._getGridGeometry(width, height);
+    const valid = cells.filter(cell =>
+      Number.isInteger(cell?.x) && Number.isInteger(cell?.y) &&
+      cell.x >= 0 && cell.y >= 0 && cell.x < GRID_SIZE && cell.y < GRID_SIZE
+    );
+    // Fill first, then draw boundaries, so adjacent changed cells never hide
+    // their shared grid line. This avoids repainting all discovered cells.
+    for (const cell of valid) {
+      const left = this._gridScreenX(cell.x, geometry, view, dpr);
+      const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
+      const top = this._gridScreenY(cell.y, geometry, view, dpr);
+      const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
+      context.fillStyle = safeColor(cell.color);
+      context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+    }
+    context.fillStyle = "rgba(255,255,255,.24)";
+    for (const cell of valid) {
+      const left = this._gridScreenX(cell.x, geometry, view, dpr);
+      const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
+      const top = this._gridScreenY(cell.y, geometry, view, dpr);
+      const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
+      context.fillRect(left, top, 1, Math.max(0, bottom - top));
+      context.fillRect(right, top, 1, Math.max(0, bottom - top));
+      context.fillRect(left, top, Math.max(0, right - left), 1);
+      context.fillRect(left, bottom, Math.max(0, right - left), 1);
+    }
   }
 
   _draw(canvas) {
