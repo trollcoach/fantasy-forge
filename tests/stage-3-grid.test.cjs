@@ -475,3 +475,32 @@ test("private brush paint does not create public opened cells", () => {
   assert.equal(publicState.openedByMaterial.iron["15,15"], undefined);
   assert.equal(painted.overridesByMaterial.iron["15,15"].colorIndex, 1);
 });
+
+
+test("reusing the same seed retains sparse GM brush overrides", () => {
+  const palette = ["#101010", "#202020", "#303030", "#404040"];
+  const original = grid.normalizePrivateMap({
+    seed: "repeat-seed",
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: {}
+  }, "repeat-seed");
+  const painted = grid.applyBrushStamp(original, "iron", 25, 25, 1, 2);
+  const regeneratedSameSeed = grid.normalizePrivateMap({
+    seed: "repeat-seed",
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: painted.overridesByMaterial
+  }, "repeat-seed");
+  assert.equal(regeneratedSameSeed.overridesByMaterial.iron["25,25"].colorIndex, 2);
+});
+
+test("brush palette can be restricted to active colors without losing their stable indices", () => {
+  const palette = ["#101010", "#202020", "#303030", "#404040"];
+  const map = grid.normalizePrivateMap({
+    seed: "two-colors",
+    generation: { colorCount: 2 },
+    paletteByMaterial: { iron: palette },
+    overridesByMaterial: {}
+  }, "two-colors");
+  const activeColors = grid.getMaterialPalette(map, "iron").slice(0, map.generation.colorCount);
+  assert.deepEqual(plain(activeColors), palette.slice(0, 2));
+});
