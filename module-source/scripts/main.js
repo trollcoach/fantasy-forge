@@ -141,7 +141,10 @@ function sanitizePublicState(rawState) {
     for (const [key, value] of Object.entries(source)) {
       if (accepted >= GRID_CELLS) break;
       const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
-      const x = Number(value?.x ?? match?.[1]), y = Number(value?.y ?? match?.[2]);
+      if (!match) continue;
+      const x = Number(match[1]), y = Number(match[2]);
+      if ((value?.x !== undefined && Number(value.x) !== x) ||
+          (value?.y !== undefined && Number(value.y) !== y)) continue;
       const cell = normalizeCell(value, material.id, x, y);
       if (!cell) continue;
       const canonicalKey = `${x},${y}`;
