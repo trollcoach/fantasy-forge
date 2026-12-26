@@ -82,10 +82,10 @@ function smoothNoise2D(seed, x, y, period) {
 function getPatchColorIndex(seed, materialId, x, y) {
   const material = getMaterial(materialId);
   if (!material) return 0;
-  const fieldSeed = \`\${seed}:camouflage:\${materialId}\`;
+  const fieldSeed = `${seed}:camouflage:${materialId}`;
   const spacing = 18;
-  const px = x + smoothNoise2D(\`\${fieldSeed}:warp-x\`, x, y, 25) * 5.5;
-  const py = y + smoothNoise2D(\`\${fieldSeed}:warp-y\`, x, y, 25) * 5.5;
+  const px = x + smoothNoise2D(`${fieldSeed}:warp-x`, x, y, 25) * 5.5;
+  const py = y + smoothNoise2D(`${fieldSeed}:warp-y`, x, y, 25) * 5.5;
   const baseX = Math.floor(px / spacing), baseY = Math.floor(py / spacing);
   let nearest = Infinity, siteX = 0, siteY = 0;
 
@@ -93,8 +93,8 @@ function getPatchColorIndex(seed, materialId, x, y) {
   // irregular islands similar to camouflage patches.
   for (let gy = baseY - 2; gy <= baseY + 2; gy++) {
     for (let gx = baseX - 2; gx <= baseX + 2; gx++) {
-      const jx = (hashIndex(\`\${fieldSeed}:site-x\`, gx, gy, 10001) / 10000 - 0.5) * 8;
-      const jy = (hashIndex(\`\${fieldSeed}:site-y\`, gx, gy, 10001) / 10000 - 0.5) * 8;
+      const jx = (hashIndex(`${fieldSeed}:site-x`, gx, gy, 10001) / 10000 - 0.5) * 8;
+      const jy = (hashIndex(`${fieldSeed}:site-y`, gx, gy, 10001) / 10000 - 0.5) * 8;
       const dx = px - ((gx + 0.5) * spacing + jx);
       const dy = py - ((gy + 0.5) * spacing + jy);
       const distance = dx * dx + dy * dy;
@@ -105,7 +105,7 @@ function getPatchColorIndex(seed, materialId, x, y) {
       }
     }
   }
-  return hashIndex(\`\${fieldSeed}:patch-color\`, siteX, siteY, material.palette.length);
+  return hashIndex(`${fieldSeed}:patch-color`, siteX, siteY, material.palette.length);
 }
 
 function generateCell(seed, materialId, x, y) {
@@ -542,7 +542,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const openedCount = countOpenedCells(currentState);
       if (resetOpened && openedCount > 0) {
         const confirmed = window.confirm(
-          \`Закрыть все \${openedCount} уже открытых клеток во всех материалах? Это действие нельзя отменить.\`
+          `Закрыть все ${openedCount} уже открытых клеток во всех материалах? Это действие нельзя отменить.`
         );
         if (!confirmed) return;
       }
