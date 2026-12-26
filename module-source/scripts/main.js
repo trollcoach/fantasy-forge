@@ -442,6 +442,19 @@ function bindGridSocket() {
   });
 }
 
+function getSquareGridGeometry(width, height) {
+  const safeWidth = Math.max(0, Number(width) || 0);
+  const safeHeight = Math.max(0, Number(height) || 0);
+  const cellSize = Math.min(safeWidth, safeHeight) / GRID_SIZE;
+  const boardSize = cellSize * GRID_SIZE;
+  return {
+    cellSize,
+    boardSize,
+    originX: (safeWidth - boardSize) / 2,
+    originY: (safeHeight - boardSize) / 2
+  };
+}
+
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
@@ -655,14 +668,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   _getGridGeometry(width, height) {
-    const cellSize = Math.min(width, height) / GRID_SIZE;
-    const boardSize = cellSize * GRID_SIZE;
-    return {
-      cellSize,
-      boardSize,
-      originX: (width - boardSize) / 2,
-      originY: (height - boardSize) / 2
-    };
+    return getSquareGridGeometry(width, height);
   }
 
   _gridScreenX(index, geometry, view, dpr) {
@@ -840,7 +846,7 @@ window.FantasyForge = {
   MODULE_ID,
   ForgeGridApp,
   grid: {
-    size: GRID_SIZE, hashIndex, getPatchColorIndex, generateCell, normalizePrivateMap,
+    size: GRID_SIZE, hashIndex, getPatchColorIndex, getSquareGridGeometry, generateCell, normalizePrivateMap,
     sanitizePublicState, getCellFromPrivateMap, countOpenedCells, buildPublicStateAfterSeedChange
   }
 };

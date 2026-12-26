@@ -34,7 +34,7 @@ test("same seed and coordinate always produce the same result", () => {
   assert.deepEqual(a, b);
 });
 
-test("generated cells match the old v0.2.x deterministic hash", () => {
+test("camouflage cell color is deterministic and item type remains seed-stable", () => {
   const seed = "legacy-seed";
   const x = 21, y = 63;
   const cell = plain(grid.generateCell(seed, "iron", x, y));
@@ -317,4 +317,19 @@ test("seed change can either keep or reset every material's open cells", () => {
   const reset = plain(grid.buildPublicStateAfterSeedChange(original, true));
   assert.equal(grid.countOpenedCells(reset), 0);
   assert.equal(reset.revision, 13);
+});
+
+
+test("100x100 board geometry always uses square cells and centers the board", () => {
+  const wide = grid.getSquareGridGeometry(650, 322);
+  assert.equal(wide.cellSize, 3.22);
+  assert.equal(wide.boardSize, 322);
+  assert.equal(wide.originX, 164);
+  assert.equal(wide.originY, 0);
+
+  const tall = grid.getSquareGridGeometry(320, 700);
+  assert.equal(tall.cellSize, 3.2);
+  assert.equal(tall.boardSize, 320);
+  assert.equal(tall.originX, 0);
+  assert.equal(tall.originY, 190);
 });
