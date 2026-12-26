@@ -34,11 +34,14 @@ test("same seed and coordinate always produce the same result", () => {
   assert.deepEqual(a, b);
 });
 
-test("generated cells match the old v0.2.x deterministic hash", () => {
+test("camouflage cell color is deterministic and item type remains seed-stable", () => {
   const seed = "legacy-seed";
   const x = 21, y = 63;
   const cell = plain(grid.generateCell(seed, "iron", x, y));
-  assert.equal(cell.color, "#7f858c");
+  const expectedColor = ["#7f858c", "#a7b0b8", "#5f6670", "#c1c6cb"][
+    grid.getPatchColorIndex(seed, "iron", x, y)
+  ];
+  assert.equal(cell.color, expectedColor);
   assert.equal(cell.itemType, "helmet");
   assert.equal(cell.result, "Железо: Шлем");
 });
@@ -283,4 +286,53 @@ test("an inactive GM client cannot answer queries as the authority", async () =>
     getState({}, { sender: "player-1" }),
     /текущий активный GM/
   );
+});
+
+
+test("camouflage generator creates broad deterministic color patches", () => {
+  const colors = new Map();
+  for (let y = 0; y < 100; y++) {
+    for (let x = 0; x < 100; x++) {
+      const index = grid.getPatchColorIndex("camo-seed", "iron", x, y);
+      colors.set(index, (colors.get(index) || 0) + 1);
+    }
+  }
+  assert.ok(colors.size >= 3, "the map should use several palette colors");
+  assert.ok([...colors.values()].every(count => count > 100), "colors should occupy broad areas");
+  assert.equal(
+    grid.getPatchColorIndex("camo-seed", "iron", 25, 30),
+    grid.getPatchColorIndex("camo-seed", "iron", 25, 30)
+  );
+});
+
+test("seed change can either keep or reset every material's open cells", () => {
+  const original = grid.sanitizePublicState({
+    revision: 12,
+    openedByMaterial: {
+      iron: { "1,2": { x: 1, y: 2, color: "#00ff00", result: "A", itemType: "sword" } },
+      steel: { "9,8": { x: 9, y: 8, color: "#00ff00", result: "B", itemType: "axe" } }
+    }
+  });
+  const kept = plain(grid.buildPublicStateAfterSeedChange(original, false));
+  assert.equal(grid.countOpenedCells(kept), 2);
+  assert.equal(kept.revision, 12);
+
+  const reset = plain(grid.buildPublicStateAfterSeedChange(original, true));
+  assert.equal(grid.countOpenedCells(reset), 0);
+  assert.equal(reset.revision, 13);
+});
+
+
+test("100x100 board geometry always uses square cells and centers the board", () => {
+  const wide = grid.getSquareGridGeometry(650, 322);
+  assert.equal(wide.cellSize, 3.22);
+  assert.equal(wide.boardSize, 322);
+  assert.equal(wide.originX, 164);
+  assert.equal(wide.originY, 0);
+
+  const tall = grid.getSquareGridGeometry(320, 700);
+  assert.equal(tall.cellSize, 3.2);
+  assert.equal(tall.boardSize, 320);
+  assert.equal(tall.originX, 0);
+  assert.equal(tall.originY, 190);
 });
