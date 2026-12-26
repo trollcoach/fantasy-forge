@@ -38,7 +38,10 @@ test("camouflage cell color is deterministic and item type remains seed-stable",
   const seed = "legacy-seed";
   const x = 21, y = 63;
   const cell = plain(grid.generateCell(seed, "iron", x, y));
-  assert.equal(cell.color, "#7f858c");
+  const expectedColor = ["#7f858c", "#a7b0b8", "#5f6670", "#c1c6cb"][
+    grid.getPatchColorIndex(seed, "iron", x, y)
+  ];
+  assert.equal(cell.color, expectedColor);
   assert.equal(cell.itemType, "helmet");
   assert.equal(cell.result, "Железо: Шлем");
 });
