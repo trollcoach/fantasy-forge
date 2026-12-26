@@ -527,6 +527,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._bindEditor();
     this._draw(canvas);
     this._nav(canvas);
+    this._observeCanvasResize(canvas);
     this._updateLabels();
     this._watchActiveGM();
   }
@@ -627,6 +628,18 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
   }
 
+  _observeCanvasResize(canvas) {
+    this._canvasResizeObserver?.disconnect();
+    const Observer = window.ResizeObserver;
+    if (!Observer) return;
+    this._canvasResizeObserver = new Observer(entries => {
+      const rect = entries[0]?.contentRect;
+      if (!rect?.width || !rect?.height) return;
+      this._draw(canvas);
+    });
+    this._canvasResizeObserver.observe(canvas);
+  }
+
   _watchActiveGM() {
     if (this._gmWatchTimer) return;
     this._lastActiveGM = game.users?.activeGM?.id ?? null;
@@ -648,6 +661,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   async _onClose(options) {
     if (this._gmWatchTimer) window.clearInterval(this._gmWatchTimer);
     this._gmWatchTimer = null;
+    this._canvasResizeObserver?.disconnect();
+    this._canvasResizeObserver = null;
     return super._onClose(options);
   }
   _opened() {
