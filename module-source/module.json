@@ -13,7 +13,8 @@
     }
   ],
   "esmodules": [
-    "scripts/main.js"
+    "scripts/main.js",
+    "scripts/release-notifier.js"
   ],
   "styles": [
     "styles/forge.css"
