@@ -120,3 +120,172 @@ test("public sanitizer supports the earliest single-grid state", () => {
   });
   assert.equal(state.openedByMaterial.iron["7,8"].result, "Legacy");
 });
+
+
+function createRuntimeHarness() {
+  const onceHandlers = new Map();
+  const users = new Map();
+  const settings = new Map();
+  const socketEvents = [];
+  const socketListeners = new Map();
+  const gm = { id: "gm-1", active: true, isGM: true, isBanned: false };
+  const player = { id: "player-1", active: true, isGM: false, isBanned: false };
+  users.set(gm.id, gm);
+  users.set(player.id, player);
+  let activeGMId = gm.id;
+
+  const game = {
+    user: gm,
+    users: {
+      get: id => users.get(id) ?? null,
+      get activeGM() { return users.get(activeGMId) ?? null; }
+    },
+    settings: {
+      register(_moduleId, key, options) {
+        const storageKey = \`fantasy-forge.\${key}\`;
+        if (!settings.has(storageKey)) {
+          settings.set(storageKey, structuredClone(options.default));
+        }
+      },
+      registerMenu() {},
+      get(_moduleId, key) {
+        return structuredClone(settings.get(\`fantasy-forge.\${key}\`));
+      },
+      async set(_moduleId, key, value) {
+        await new Promise(resolve => setTimeout(resolve, 2));
+        settings.set(\`fantasy-forge.\${key}\`, structuredClone(value));
+        return value;
+      }
+    },
+    socket: {
+      on(channel, callback) { socketListeners.set(channel, callback); },
+      emit(channel, message) { socketEvents.push({ channel, message: structuredClone(message) }); }
+    }
+  };
+
+  Object.defineProperty(gm, "isActiveGM", {
+    get: () => activeGMId === gm.id
+  });
+
+  const sandbox = {
+    Hooks: {
+      once(name, callback) { onceHandlers.set(name, callback); },
+      on() {}
+    },
+    CONFIG: { queries: {} },
+    foundry: {
+      applications: {
+        api: {
+          ApplicationV2: class ApplicationV2 {},
+          HandlebarsApplicationMixin: Base => Base
+        }
+      }
+    },
+    game,
+    window: {
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      devicePixelRatio: 1
+    },
+    ui: { notifications: { error() {}, warn() {}, info() {} } },
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox, { filename: "main.js" });
+
+  return {
+    sandbox,
+    game,
+    settings,
+    socketEvents,
+    async start() {
+      await onceHandlers.get("init")();
+      await onceHandlers.get("ready")();
+    },
+    setActiveGM(id) { activeGMId = id; },
+    addUser(user) { users.set(user.id, user); }
+  };
+}
+
+test("reveal requests trust Foundry query sender, not a requester id in payload", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+
+  await assert.rejects(
+    reveal({ x: 2, y: 3, material: "iron", requester: "player-1" }, {}),
+    /Не удалось подтвердить активного пользователя/
+  );
+
+  const state = await reveal(
+    { x: 2, y: 3, material: "iron", requester: "fake-user" },
+    { sender: { id: "player-1" } }
+  );
+  assert.equal(state.openedByMaterial.iron["2,3"].x, 2);
+  assert.equal(state.openedByMaterial.iron["2,3"].y, 3);
+  assert.equal(runtime.game.settings.get("fantasy-forge", "sharedGridState").revision, 1);
+});
+
+test("simultaneous reveals are serialized and never overwrite each other", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+  const sender = { sender: { id: "player-1" } };
+
+  const [first, second] = await Promise.all([
+    reveal({ x: 10, y: 11, material: "iron" }, sender),
+    reveal({ x: 12, y: 13, material: "iron" }, sender)
+  ]);
+
+  const saved = runtime.game.settings.get("fantasy-forge", "sharedGridState");
+  assert.ok(saved.openedByMaterial.iron["10,11"]);
+  assert.ok(saved.openedByMaterial.iron["12,13"]);
+  assert.equal(saved.revision, 2);
+  assert.ok(first.revision <= second.revision || second.revision <= first.revision);
+
+  const repeated = await reveal({ x: 10, y: 11, material: "iron" }, sender);
+  assert.equal(repeated.revision, 2);
+  assert.equal(runtime.socketEvents.length, 2);
+  assert.deepEqual(runtime.socketEvents.map(event => event.message), [
+    { type: "grid-updated" },
+    { type: "grid-updated" }
+  ]);
+});
+
+test("state query returns only sanitized discoveries and rejects unauthenticated callers", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const getState = runtime.sandbox.CONFIG.queries["fantasy-forge.getGridState"];
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+
+  await reveal({ x: 4, y: 5, material: "iron" }, { sender: "player-1" });
+  await assert.rejects(getState({}, {}), /Не удалось подтвердить активного пользователя/);
+
+  const publicState = await getState({}, { sender: "player-1" });
+  const privateSeed = runtime.settings.get("fantasy-forge.gmPrivateGridSeed");
+  assert.ok(privateSeed);
+  assert.equal("seed" in publicState, false);
+  assert.equal(JSON.stringify(publicState).includes(privateSeed), false);
+  assert.deepEqual(Object.keys(publicState.openedByMaterial.iron), ["4,5"]);
+});
+
+test("an inactive GM client cannot answer queries as the authority", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const getState = runtime.sandbox.CONFIG.queries["fantasy-forge.getGridState"];
+
+  const secondGM = { id: "gm-2", active: true, isGM: true, isBanned: false, isActiveGM: true };
+  runtime.addUser(secondGM);
+  runtime.setActiveGM("gm-2");
+
+  await assert.rejects(
+    getState({}, { sender: "player-1" }),
+    /текущим активным GM/
+  );
+});
