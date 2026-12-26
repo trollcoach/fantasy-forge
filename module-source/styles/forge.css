@@ -269,15 +269,96 @@
   margin-left: auto;
   opacity: .75;
 }
-.forge-brush-color-preview {
+.forge-color-label-field input {
+  min-width: 0;
+  width: 100%;
+}
+.forge-brush-color-picker {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  min-height: 25px;
-  padding: 2px 8px;
-  border: 1px solid var(--color-border-light-2);
-  border-radius: 4px;
-  color: #fff;
-  text-shadow: 0 1px 2px #000;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 190px;
+}
+.forge-brush-color-picker-label {
   font-size: .82em;
-  font-weight: 700;
+  font-weight: 650;
+}
+.forge-brush-color-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  max-width: 260px;
+  padding: 4px 9px;
+  border: 1px solid var(--color-border-light-2);
+  border-radius: 5px;
+  text-align: left;
+}
+.forge-brush-color-trigger::before {
+  content: "";
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgba(255,255,255,.35);
+  border-radius: 3px;
+  background: var(--forge-selected-color, #7f858c);
+}
+.forge-brush-color-picker-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  width: min(320px, 80vw);
+  max-height: 310px;
+  padding: 7px;
+  border: 1px solid var(--color-border-light-2);
+  border-radius: 7px;
+  background: var(--color-cool-5, #24242a);
+  box-shadow: 0 5px 18px rgba(0,0,0,.4);
+}
+.forge-brush-color-picker-panel[hidden] { display: none !important; }
+.forge-brush-color-options {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 3px;
+  max-height: 250px;
+  overflow: auto;
+}
+.forge-brush-color-option {
+  display: grid;
+  grid-template-columns: 22px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  text-align: left;
+  background: transparent;
+}
+.forge-brush-color-option:hover,
+.forge-brush-color-option[aria-selected="true"] {
+  border-color: var(--color-border-highlight, #c99b56);
+  background: rgba(255,255,255,.08);
+}
+.forge-brush-color-option-swatch {
+  width: 20px;
+  height: 20px;
+  border: 1px solid rgba(255,255,255,.4);
+  border-radius: 3px;
+}
+.forge-brush-color-option code {
+  font-size: .78em;
+  opacity: .8;
+}
+.forge-brush-color-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--color-border-light-2);
+  font-size: .8em;
 }
