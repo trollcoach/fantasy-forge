@@ -15,7 +15,7 @@ Hooks.once("init",()=>{
 });
 Hooks.once("ready",async()=>{
  if(!game.user.isGM){game.socket.on(SOCKET,m=>{if(m?.type==="grid-state")ForgeGridApp.updateSharedState(sanitize(m.state));});return;}
- const old=foundry.utils.deepClone(game.settings.get(MODULE_ID,STATE_KEY)||{}), map=foundry.utils.deepClone(game.settings.get(MODULE_ID,MAP_KEY)||{});
+ const old=foundry.utils.deepClone(game.settings.get(MODULE_ID,STATE_KEY)||{}); let map=foundry.utils.deepClone(game.settings.get(MODULE_ID,MAP_KEY)||{});
  let seed=game.settings.get(MODULE_ID,SEED_KEY)||old.seed||map.seed||`${Date.now()}-${Math.random().toString(36).slice(2)}`;
  await game.settings.set(MODULE_ID,SEED_KEY,seed);
  if(!map.cellsByMaterial||!Object.keys(map.cellsByMaterial).length){map={seed,cellsByMaterial:generate(seed)};await game.settings.set(MODULE_ID,MAP_KEY,map);}
