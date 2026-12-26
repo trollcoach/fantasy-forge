@@ -5,18 +5,32 @@
       <span id="forge-opened-count">Раскрыто клеток: {{openedCount}}</span>
     </div>
     <div class="forge-grid-selection">
-      <label>1. Материал
-        <select id="forge-material-select">
-          {{#each materials}}<option value="{{id}}">{{label}}</option>{{/each}}
-        </select>
+      <label>Материал
+        <select id="forge-material-select">{{#each materials}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
       </label>
-      <label>2. Тип предмета
-        <select id="forge-item-select">
-          {{#each itemTypes}}<option value="{{id}}">{{label}}</option>{{/each}}
-        </select>
+      <label>Тип предмета
+        <select id="forge-item-select">{{#each itemTypes}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
       </label>
       <strong id="forge-selection-summary"></strong>
     </div>
+    {{#if isGM}}
+    <section id="forge-gm-editor" class="forge-gm-editor">
+      <div class="forge-editor-seed">
+        <label for="forge-seed-input">Seed всей сетки</label>
+        <input id="forge-seed-input" type="text" placeholder="Введи seed генерации">
+        <button id="forge-generate-btn" type="button">Сгенерировать / пересоздать всю сетку</button>
+        <button id="forge-edit-toggle" type="button">Режим правки ВЫКЛ</button>
+      </div>
+      <div class="forge-editor-cell">
+        <label>X <input id="forge-cell-x" type="number" min="0" max="99" value="0"></label>
+        <label>Y <input id="forge-cell-y" type="number" min="0" max="99" value="0"></label>
+        <label>Цвет <input id="forge-cell-color" type="color" value="#7f858c"></label>
+        <label>Результат <input id="forge-cell-result" type="text" maxlength="160" placeholder="Содержимое клетки"></label>
+        <button id="forge-save-cell-btn" type="button">Сохранить правку клетки</button>
+      </div>
+      <p class="forge-editor-help">Включи режим правки и щёлкни по клетке, чтобы загрузить её координаты и содержимое в редактор. Сохранение меняет приватную карту GM; игрокам содержимое станет доступно только после раскрытия.</p>
+    </section>
+    {{/if}}
     <div class="forge-grid-nav">
       <span class="forge-grid-help">Колесо мыши — масштаб · зажми ЛКМ и двигай — перемещение</span>
       <button type="button" data-action="zoom-out" title="Отдалить">−</button>
@@ -25,7 +39,5 @@
       <button type="button" data-action="zoom-reset" title="Сброс масштаба и позиции">Сброс</button>
     </div>
   </header>
-  <div class="forge-grid-canvas-wrap">
-    <canvas id="forge-grid-canvas" aria-label="Сетка кузницы"></canvas>
-  </div>
+  <div class="forge-grid-canvas-wrap"><canvas id="forge-grid-canvas" aria-label="Сетка кузницы"></canvas></div>
 </section>

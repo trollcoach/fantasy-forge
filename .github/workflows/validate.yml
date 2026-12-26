@@ -1,0 +1,32 @@
+name: Validate Fantasy Forge
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "fix/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate manifest
+        run: |
+          node -e "const m=require('./module-source/module.json'); if(m.id!=='fantasy-forge') process.exit(1); if(!/^\d+\.\d+\.\d+$/.test(m.version)) process.exit(1);"
+      - name: Validate JavaScript syntax
+        run: node --check module-source/scripts/main.js
+      - name: Validate template and stylesheet
+        run: |
+          test -s module-source/templates/grid.hbs
+          test -s module-source/styles/forge.css
+      - name: Package smoke test
+        run: |
+          mkdir -p build/fantasy-forge
+          cp -R module-source/. build/fantasy-forge/
+          cd build
+          zip -qr ../fantasy-forge-module.zip fantasy-forge
+          unzip -t ../fantasy-forge-module.zip

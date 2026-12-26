@@ -1,440 +1,49 @@
-const MODULE_ID = "fantasy-forge";
-const SOCKET = `module.${MODULE_ID}`;
-const STATE_KEY = "sharedGridState";
-const PRIVATE_SEED_KEY = "gmPrivateGridSeed";
-const GRID_SIZE = 100;
-const MATERIALS = [
-  { id: "iron", label: "Железо", palette: ["#7f858c","#a7b0b8","#5f6670","#c1c6cb"] },
-  { id: "steel", label: "Сталь", palette: ["#5bc0de","#8da8b8","#d2e0e8","#4d7186"] },
-  { id: "silver", label: "Серебро", palette: ["#d9dce2","#aeb8c6","#f0f3f8","#8795a8"] },
-  { id: "mithril", label: "Мифрил", palette: ["#9370db","#b49ae8","#5bc0de","#d6c8fa"] }
-];
-const ITEM_TYPES = [
-  { id: "sword", label: "Меч" }, { id: "axe", label: "Топор" },
-  { id: "dagger", label: "Кинжал" }, { id: "mace", label: "Булава" },
-  { id: "bow", label: "Лук" }, { id: "armor", label: "Броня" },
-  { id: "shield", label: "Щит" }, { id: "helmet", label: "Шлем" }
-];
-
-Hooks.once("init", () => {
-  console.info("[Fantasy Forge] init");
-  game.settings.register(MODULE_ID, STATE_KEY, {
-    name: "Состояние общей сетки кузницы",
-    scope: "world",
-    config: false,
-    type: Object,
-    default: { opened: {}, openedByMaterial: {} }
-  });
-
-  // Client-scoped setting is stored locally for the GM and is not synchronized to players.
-  game.settings.register(MODULE_ID, PRIVATE_SEED_KEY, {
-    name: "Секретный seed сетки (GM)",
-    scope: "client",
-    config: false,
-    type: String,
-    default: ""
-  });
-
-  game.settings.registerMenu(MODULE_ID, "openForge", {
-    name: "Кузница",
-    label: "Открыть кузницу",
-    hint: "Открывает общую исследуемую сетку кузницы.",
-    icon: "fas fa-hammer",
-    type: ForgeGridApp,
-    restricted: false
-  });
+const MODULE_ID="fantasy-forge", SOCKET=`module.${MODULE_ID}`, STATE_KEY="sharedGridState", SEED_KEY="gmPrivateGridSeed", MAP_KEY="gmPrivateGridData", N=100;
+const MATERIALS=[
+{id:"iron",label:"Железо",palette:["#7f858c","#a7b0b8","#5f6670","#c1c6cb"]},
+{id:"steel",label:"Сталь",palette:["#5bc0de","#8da8b8","#d2e0e8","#4d7186"]},
+{id:"silver",label:"Серебро",palette:["#d9dce2","#aeb8c6","#f0f3f8","#8795a8"]},
+{id:"mithril",label:"Мифрил",palette:["#9370db","#b49ae8","#5bc0de","#d6c8fa"]}];
+const ITEMS=[{id:"sword",label:"Меч"},{id:"axe",label:"Топор"},{id:"dagger",label:"Кинжал"},{id:"mace",label:"Булава"},{id:"bow",label:"Лук"},{id:"armor",label:"Броня"},{id:"shield",label:"Щит"},{id:"helmet",label:"Шлем"}];
+Hooks.once("init",()=>{
+ game.settings.register(MODULE_ID,STATE_KEY,{name:"Публичные раскрытые клетки",scope:"world",config:false,type:Object,default:{openedByMaterial:{}}});
+ game.settings.register(MODULE_ID,SEED_KEY,{name:"Секретный seed (GM)",scope:"client",config:false,type:String,default:""});
+ game.settings.register(MODULE_ID,MAP_KEY,{name:"Полная приватная сетка (GM)",scope:"client",config:false,type:Object,default:{seed:"",cellsByMaterial:{}}});
+ game.settings.registerMenu(MODULE_ID,"openForge",{name:"Кузница",label:"Открыть кузницу",hint:"Общая исследуемая сетка",icon:"fas fa-hammer",type:ForgeGridApp,restricted:false});
+ CONFIG.queries[`${MODULE_ID}.getGridState`]=async()=>{if(!game.user.isGM)throw Error("GM only");return sanitize(game.settings.get(MODULE_ID,STATE_KEY));};
+ CONFIG.queries[`${MODULE_ID}.revealCell`]=async p=>{if(!game.user.isGM)throw Error("GM only");return reveal(p);};
 });
-
-Hooks.once("init", () => {
-  // Foundry v13+ targeted queries: players request authoritative state/actions from active GM.
-  CONFIG.queries[`${MODULE_ID}.getGridState`] = async () => {
-    if (!game.user.isGM) throw new Error("Запрос состояния должен обрабатываться GM.");
-    return publicGridState(game.settings.get(MODULE_ID, STATE_KEY));
-  };
-  CONFIG.queries[`${MODULE_ID}.revealCell`] = async (payload) => {
-    if (!game.user.isGM) throw new Error("Раскрытие клетки должно обрабатываться GM.");
-    const state = await handleRevealRequest({
-      x: payload?.x, y: payload?.y, material: payload?.material, requester: payload?.requester
-    });
-    return foundry.utils.deepClone(state);
-  };
+Hooks.once("ready",async()=>{
+ if(!game.user.isGM){game.socket.on(SOCKET,m=>{if(m?.type==="grid-state")ForgeGridApp.updateSharedState(sanitize(m.state));});return;}
+ const old=foundry.utils.deepClone(game.settings.get(MODULE_ID,STATE_KEY)||{}), map=foundry.utils.deepClone(game.settings.get(MODULE_ID,MAP_KEY)||{});
+ let seed=game.settings.get(MODULE_ID,SEED_KEY)||old.seed||map.seed||`${Date.now()}-${Math.random().toString(36).slice(2)}`;
+ await game.settings.set(MODULE_ID,SEED_KEY,seed);
+ if(!map.cellsByMaterial||!Object.keys(map.cellsByMaterial).length){map={seed,cellsByMaterial:generate(seed)};await game.settings.set(MODULE_ID,MAP_KEY,map);}
+ if(old.seed){delete old.seed;await game.settings.set(MODULE_ID,STATE_KEY,sanitize(old));}
+ ForgeGridApp.updateSharedState(sanitize(game.settings.get(MODULE_ID,STATE_KEY)));
 });
-
-Hooks.once("ready", async () => {
-  console.info("[Fantasy Forge] ready", {version: game.version, user: game.user?.id, isGM: game.user?.isGM});
-  if (game.user.isGM) {
-    const current = foundry.utils.deepClone(game.settings.get(MODULE_ID, STATE_KEY));
-    // Migrate the formerly world-synchronized seed into GM-local storage.
-    let secretSeed = game.settings.get(MODULE_ID, PRIVATE_SEED_KEY) || current.seed;
-    if (!secretSeed) secretSeed = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    await game.settings.set(MODULE_ID, PRIVATE_SEED_KEY, secretSeed);
-    if (Object.prototype.hasOwnProperty.call(current, "seed")) {
-      delete current.seed;
-      await game.settings.set(MODULE_ID, STATE_KEY, current);
-      console.info("[Fantasy Forge] migrated seed to GM-local setting");
-    }
-    ForgeGridApp.updateSharedState(publicGridState(current));
-  }
-
-  game.socket.on(SOCKET, (message) => {
-    console.debug("[Fantasy Forge] socket received", message?.type);
-    if (!message || typeof message !== "object") return;
-    // Never trust a broadcast to contain anything except already-revealed cells.
-    if (message.type === "grid-state") ForgeGridApp.updateSharedState(publicGridState(message.state));
-  });
-});
-
-async function handleRevealRequest(message) {
-  const x = Number(message.x), y = Number(message.y);
-  const materialId = MATERIALS.some(m => m.id === message.material) ? message.material : MATERIALS[0].id;
-  if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) {
-    console.warn("[Fantasy Forge] invalid cell coordinates", {x,y});
-    return publicGridState(game.settings.get(MODULE_ID, STATE_KEY));
-  }
-  const state = foundry.utils.deepClone(game.settings.get(MODULE_ID, STATE_KEY));
-  const secretSeed = game.settings.get(MODULE_ID, PRIVATE_SEED_KEY);
-  if (!secretSeed) {
-    console.error("[Fantasy Forge] GM private seed missing; cannot reveal");
-    return publicGridState(state);
-  }
-  const requester = game.users.get(message.requester);
-  if (!requester || (!requester.isGM && !requester.active)) {
-    console.warn("[Fantasy Forge] rejected reveal request from unknown/inactive user", message.requester);
-    return publicGridState(state);
-  }
-  state.openedByMaterial ??= {};
-  state.openedByMaterial[materialId] ??= {};
-  const opened = state.openedByMaterial[materialId];
-  const key = `${x},${y}`;
-  const palette = MATERIALS.find(m => m.id === materialId).palette;
-  if (!opened[key]) {
-    const colorIndex = deterministicIndex(`${secretSeed}:${materialId}`, x, y, palette.length);
-    opened[key] = { x, y, color: palette[colorIndex], result: `Результат ${colorIndex + 1}` };
-    await game.settings.set(MODULE_ID, STATE_KEY, state);
-    console.info("[Fantasy Forge] revealed and saved", {x,y,material:materialId,count:Object.keys(opened).length});
-  } else {
-    console.info("[Fantasy Forge] clicked revealed cell", {x,y,material:materialId});
-  }
-  const publicState = publicGridState(state);
-  ForgeGridApp.updateSharedState(publicState);
-  game.socket.emit(SOCKET, { type: "grid-state", state: publicState });
-  return publicState;
+function hashIndex(seed,x,y,n){let h=2166136261;const s=`${seed}:${x}:${y}`;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return(h>>>0)%n;}
+function generate(seed){const out={};for(const m of MATERIALS){const cells={};for(let y=0;y<N;y++)for(let x=0;x<N;x++){const ci=hashIndex(seed+":"+m.id,x,y,m.palette.length),ii=hashIndex(seed+":item:"+m.id,x,y,ITEMS.length);cells[x+","+y]={x,y,color:m.palette[ci],result:m.label+": "+ITEMS[ii].label,itemType:ITEMS[ii].id,colorIndex:ci,itemIndex:ii};}out[m.id]=cells;}return out;}
+function safeColor(c,f){return typeof c==="string"&&/^#[0-9a-f]{6}$/i.test(c)?c:f;}
+function sanitize(state){const result={openedByMaterial:{}};for(const m of MATERIALS){result.openedByMaterial[m.id]={};for(const [k,c] of Object.entries(state?.openedByMaterial?.[m.id]||{})){const x=Number(c?.x),y=Number(c?.y);if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=N||y>=N)continue;result.openedByMaterial[m.id][k]={x,y,color:safeColor(c.color,m.palette[0]),result:String(c.result||"").slice(0,160),itemType:ITEMS.some(i=>i.id===c.itemType)?c.itemType:ITEMS[0].id};}}return result;}
+async function reveal(p={}){const x=Number(p.x),y=Number(p.y),mid=MATERIALS.some(m=>m.id===p.material)?p.material:MATERIALS[0].id,user=game.users.get(p.requester);if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=N||y>=N||!user||(!user.isGM&&!user.active))return sanitize(game.settings.get(MODULE_ID,STATE_KEY));const map=game.settings.get(MODULE_ID,MAP_KEY),cell=map?.cellsByMaterial?.[mid]?.[x+","+y];if(!cell){console.error("[Fantasy Forge] cell absent from private grid");return sanitize(game.settings.get(MODULE_ID,STATE_KEY));}const state=foundry.utils.deepClone(game.settings.get(MODULE_ID,STATE_KEY)||{openedByMaterial:{}});state.openedByMaterial??={};state.openedByMaterial[mid]??={};if(!state.openedByMaterial[mid][x+","+y]){state.openedByMaterial[mid][x+","+y]={x,y,color:cell.color,result:cell.result,itemType:cell.itemType};await game.settings.set(MODULE_ID,STATE_KEY,state);}const safe=sanitize(state);ForgeGridApp.updateSharedState(safe);game.socket.emit(SOCKET,{type:"grid-state",state:safe});return safe;}
+const {ApplicationV2,HandlebarsApplicationMixin}=foundry.applications.api;
+class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2){
+ static sharedState={openedByMaterial:{}};static viewState=new WeakMap();
+ static DEFAULT_OPTIONS={id:"fantasy-forge-grid",window:{title:"Кузница — исследование сетки",resizable:true},position:{width:980,height:820},classes:["fantasy-forge"]};
+ static PARTS={main:{template:"modules/fantasy-forge/templates/grid.hbs"}};
+ static updateSharedState(s){this.sharedState=sanitize(s);for(const app of Object.values(ui.windows)){if(!(app instanceof ForgeGridApp))continue;const c=app.element?.querySelector("#forge-grid-canvas");if(c){app._draw(c);app._updateLabels();}else app.render();}}
+ async _prepareContext(){if(game.user.isGM)this.constructor.sharedState=sanitize(game.settings.get(MODULE_ID,STATE_KEY));else{const gm=game.users.activeGM;if(gm)try{this.constructor.sharedState=sanitize(await gm.query(`${MODULE_ID}.getGridState`,{}, {timeout:10000}));}catch(e){console.warn(e);}}return{materials:MATERIALS,itemTypes:ITEMS,openedCount:Object.keys(this._opened()).length,isGM:game.user.isGM};}
+ _onRender(ctx,opt){super._onRender(ctx,opt);const c=this.element.querySelector("#forge-grid-canvas");if(!c)return;if(!this.constructor.viewState.has(this))this.constructor.viewState.set(this,{zoom:1,ox:0,oy:0});const ms=this.element.querySelector("#forge-material-select"),is=this.element.querySelector("#forge-item-select");if(ms){ms.value=this._material||MATERIALS[0].id;ms.onchange=()=>{this._material=ms.value;this._draw(c);this._updateLabels();};}if(is){is.value=this._item||ITEMS[0].id;is.onchange=()=>this._item=is.value;}this._bindEditor();this._draw(c);this._nav(c);this._updateLabels();this._poll();}
+ _bindEditor(){const e=this.element.querySelector("#forge-gm-editor");if(!e||!game.user.isGM)return;const seed=e.querySelector("#forge-seed-input"),toggle=e.querySelector("#forge-edit-toggle"),gen=e.querySelector("#forge-generate-btn"),save=e.querySelector("#forge-save-cell-btn");seed.value=game.settings.get(MODULE_ID,SEED_KEY)||"";toggle.textContent=this._edit?"Правка ВКЛ":"Правка ВЫКЛ";toggle.onclick=()=>{this._edit=!this._edit;toggle.textContent=this._edit?"Правка ВКЛ":"Правка ВЫКЛ";};gen.onclick=async()=>{const s=String(seed.value||"").trim();if(!s)return ui.notifications.warn("Укажи seed.");const map={seed:s,cellsByMaterial:generate(s)};await game.settings.set(MODULE_ID,SEED_KEY,s);await game.settings.set(MODULE_ID,MAP_KEY,map);ui.notifications.info("Полная сетка сгенерирована; раскрытые клетки сохранены.");};save.onclick=async()=>{const x=Number(e.querySelector("#forge-cell-x").value),y=Number(e.querySelector("#forge-cell-y").value);if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=N||y>=N)return ui.notifications.warn("Координаты: 0–99.");const mid=this._material||MATERIALS[0].id,color=e.querySelector("#forge-cell-color").value,result=String(e.querySelector("#forge-cell-result").value||"").slice(0,160),itemType=this._item||ITEMS[0].id,map=foundry.utils.deepClone(game.settings.get(MODULE_ID,MAP_KEY));map.cellsByMaterial[mid][x+","+y]={x,y,color,result,itemType,manual:true};await game.settings.set(MODULE_ID,MAP_KEY,map);ui.notifications.info("Изменение записано в приватную карту GM.");};}
+ _poll(){if(game.user.isGM||this._timer)return;this._timer=window.setInterval(async()=>{const gm=game.users.activeGM;if(!gm||this._busy)return;this._busy=true;try{const s=sanitize(await gm.query(`${MODULE_ID}.getGridState`,{}, {timeout:8000}));if(JSON.stringify(s)!==JSON.stringify(this.constructor.sharedState))this.constructor.updateSharedState(s);}catch(e){console.warn(e);}finally{this._busy=false;}},2500);}
+ async _onClose(o){if(this._timer)window.clearInterval(this._timer);this._timer=null;return super._onClose(o);}
+ _opened(){return this.constructor.sharedState?.openedByMaterial?.[this._material||MATERIALS[0].id]||{};}
+ _updateLabels(){const m=MATERIALS.find(a=>a.id===(this._material||MATERIALS[0].id)),i=ITEMS.find(a=>a.id===(this._item||ITEMS[0].id)),l=this.element.querySelector("#forge-selection-summary"),n=this.element.querySelector("#forge-opened-count");if(l&&m&&i)l.textContent="Материал: "+m.label+" · Предмет: "+i.label;if(n)n.textContent="Раскрыто клеток: "+Object.keys(this._opened()).length;}
+ _updateZoomLabel(){const l=this.element.querySelector("#forge-zoom-value"),v=this.constructor.viewState.get(this);if(l&&v)l.textContent=Math.round(v.zoom*100)+"%";}
+ _draw(c){const ctx=c.getContext("2d"),opened=this._opened(),w=c.clientWidth||700,h=c.clientHeight||650,dpr=window.devicePixelRatio||1;c.width=Math.floor(w*dpr);c.height=Math.floor(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);ctx.fillStyle="#20232a";ctx.fillRect(0,0,w,h);const v=this.constructor.viewState.get(this)||{zoom:1,ox:0,oy:0};ctx.save();ctx.translate(v.ox,v.oy);ctx.scale(v.zoom,v.zoom);const cw=w/N,ch=h/N;for(const a of Object.values(opened)){ctx.fillStyle=safeColor(a.color,"#7f858c");ctx.fillRect(a.x*cw,a.y*ch,Math.ceil(cw),Math.ceil(ch));}ctx.strokeStyle="rgba(255,255,255,.22)";ctx.lineWidth=Math.max(.35,.55/v.zoom);ctx.beginPath();for(let i=0;i<=N;i++){const p=i*cw,q=i*ch;ctx.moveTo(p,0);ctx.lineTo(p,h);ctx.moveTo(0,q);ctx.lineTo(w,q);}ctx.stroke();ctx.restore();
+ c.onpointerdown=e=>{if(e.button!==0)return;const r=c.getBoundingClientRect(),v=this.constructor.viewState.get(this);v.dragging=true;v.sx=e.clientX-r.left;v.sy=e.clientY-r.top;v.ox0=v.ox;v.oy0=v.oy;v.pan=false;c.setPointerCapture?.(e.pointerId);};c.onpointermove=e=>{const v=this.constructor.viewState.get(this);if(!v?.dragging)return;const r=c.getBoundingClientRect(),dx=e.clientX-r.left-v.sx,dy=e.clientY-r.top-v.sy;if(Math.abs(dx)>3||Math.abs(dy)>3)v.pan=true;if(v.pan){v.ox=v.ox0+dx;v.oy=v.oy0+dy;this._draw(c);this._updateZoomLabel();}};const stop=()=>{const v=this.constructor.viewState.get(this);if(v)v.dragging=false;};c.onpointerup=stop;c.onpointercancel=stop;c.onclick=e=>{const v=this.constructor.viewState.get(this);if(v?.pan){v.pan=false;return;}const r=c.getBoundingClientRect(),x=Math.floor(((e.clientX-r.left-v.ox)/v.zoom)/w*N),y=Math.floor(((e.clientY-r.top-v.oy)/v.zoom)/h*N);if(x<0||y<0||x>=N||y>=N)return;if(game.user.isGM&&this._edit){const ed=this.element.querySelector("#forge-gm-editor"),cell=game.settings.get(MODULE_ID,MAP_KEY)?.cellsByMaterial?.[this._material||MATERIALS[0].id]?.[x+","+y];ed.querySelector("#forge-cell-x").value=x;ed.querySelector("#forge-cell-y").value=y;if(cell){ed.querySelector("#forge-cell-color").value=safeColor(cell.color,"#7f858c");ed.querySelector("#forge-cell-result").value=cell.result||"";this._item=cell.itemType||ITEMS[0].id;this.element.querySelector("#forge-item-select").value=this._item;}this._updateLabels();return;}const p={x,y,material:this._material||MATERIALS[0].id,requester:game.user.id};if(game.user.isGM)reveal(p).catch(console.error);else{const gm=game.users.activeGM;if(!gm)return ui.notifications.warn("Нет активного GM.");gm.query(`${MODULE_ID}.revealCell`,p,{timeout:15000}).then(s=>this.constructor.updateSharedState(s)).catch(e=>{console.error(e);ui.notifications.error("GM не подтвердил раскрытие.");});}};}
+ _nav(c){const v=this.constructor.viewState.get(this),zi=this.element.querySelector("[data-action='zoom-in']"),zo=this.element.querySelector("[data-action='zoom-out']"),zr=this.element.querySelector("[data-action='zoom-reset']");if(zi)zi.onclick=()=>this._zoom(c,1.25,c.clientWidth/2,c.clientHeight/2);if(zo)zo.onclick=()=>this._zoom(c,.8,c.clientWidth/2,c.clientHeight/2);if(zr)zr.onclick=()=>{v.zoom=1;v.ox=0;v.oy=0;this._draw(c);this._updateZoomLabel();};c.onwheel=e=>{e.preventDefault();const r=c.getBoundingClientRect();this._zoom(c,e.deltaY<0?1.15:.87,e.clientX-r.left,e.clientY-r.top);};}
+ _zoom(c,f,x,y){const v=this.constructor.viewState.get(this),old=v.zoom,next=Math.min(24,Math.max(1,old*f)),r=next/old;v.ox=x-(x-v.ox)*r;v.oy=y-(y-v.oy)*r;v.zoom=next;this._draw(c);this._updateZoomLabel();}
 }
-
-function publicGridState(state) {
-  const safe = foundry.utils.deepClone(state ?? { opened: {}, openedByMaterial: {} });
-  delete safe.seed;
-  return safe;
-}
-
-function deterministicIndex(seed, x, y, count) {
-  let hash = 2166136261;
-  const text = `${seed}:${x}:${y}`;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0) % count;
-}
-
-const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
-
-class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
-  static sharedState = { seed: null, opened: {}, openedByMaterial: {} };
-  static viewState = new WeakMap();
-
-  static DEFAULT_OPTIONS = {
-    id: "fantasy-forge-grid",
-    window: { title: "Кузница — исследование сетки", resizable: true },
-    position: { width: 900, height: 800 },
-    classes: ["fantasy-forge"]
-  };
-
-  static PARTS = {
-    main: { template: "modules/fantasy-forge/templates/grid.hbs" }
-  };
-
-  static updateSharedState(state) {
-    this.sharedState = state ?? { seed: null, opened: {}, openedByMaterial: {} };
-    // ApplicationV2 render() can retain the existing canvas bitmap. Redraw it
-    // directly so newly revealed cells appear immediately, without user panning.
-    for (const app of Object.values(ui.windows)) {
-      if (!(app instanceof ForgeGridApp)) continue;
-      const canvas = app.element?.querySelector("#forge-grid-canvas");
-      if (canvas) {
-        app._setupCanvas(canvas);
-        app._updateZoomLabel();
-        app._updateForgeSelectionLabel();
-      } else {
-        app.render();
-      }
-    }
-  }
-
-  async _prepareContext(_options) {
-    if (game.user.isGM) {
-      this.constructor.sharedState = publicGridState(game.settings.get(MODULE_ID, STATE_KEY));
-    } else {
-      const gm = game.users.activeGM;
-      if (gm) {
-        try {
-          const fresh = await gm.query(`${MODULE_ID}.getGridState`, {}, { timeout: 10000 });
-          if (fresh && (fresh.openedByMaterial || fresh.opened)) this.constructor.sharedState = publicGridState(fresh);
-          console.info("[Fantasy Forge] initial state fetched from GM", {
-            openedCount: Object.keys(fresh?.opened ?? {}).length
-          });
-        } catch (error) {
-          console.error("[Fantasy Forge] initial state query failed", error);
-        }
-      } else {
-        console.warn("[Fantasy Forge] no active GM available for state query");
-      }
-    }
-    return {
-      gridSize: GRID_SIZE,
-      materials: MATERIALS,
-      itemTypes: ITEM_TYPES,
-      openedCount: Object.keys(this._getOpened()).length
-    };
-  }
-
-  _onRender(context, options) {
-    super._onRender(context, options);
-    const canvas = this.element.querySelector("#forge-grid-canvas");
-    if (!canvas) {
-      console.error("[Fantasy Forge] canvas missing from rendered template");
-      return;
-    }
-    if (!this.constructor.viewState.has(this)) {
-      this.constructor.viewState.set(this, { zoom: 1, offsetX: 0, offsetY: 0 });
-    }
-    const materialSelect = this.element.querySelector("#forge-material-select");
-    const itemSelect = this.element.querySelector("#forge-item-select");
-    if (materialSelect) {
-      materialSelect.value = this._selectedMaterial ?? MATERIALS[0].id;
-      materialSelect.onchange = () => {
-        this._selectedMaterial = materialSelect.value;
-        this._setupCanvas(canvas);
-        this._updateForgeSelectionLabel();
-      };
-    }
-    if (itemSelect) {
-      itemSelect.value = this._selectedItem ?? ITEM_TYPES[0].id;
-      itemSelect.onchange = () => {
-        this._selectedItem = itemSelect.value;
-        this._updateForgeSelectionLabel();
-      };
-    }
-    this._updateForgeSelectionLabel();
-    this._setupCanvas(canvas);
-    this._setupNavigation(canvas);
-    this._updateZoomLabel();
-    console.info("[Fantasy Forge] canvas ready", {openedCount: Object.keys(this.constructor.sharedState.opened ?? {}).length});
-    this._startStatePolling();
-  }
-
-  _startStatePolling() {
-    if (game.user.isGM || this._statePollTimer) return;
-    this._statePollTimer = window.setInterval(async () => {
-      const gm = game.users.activeGM;
-      if (!gm || this._statePollBusy) return;
-      this._statePollBusy = true;
-      try {
-        const fresh = await gm.query(`${MODULE_ID}.getGridState`, {}, { timeout: 8000 });
-        const currentCount = Object.keys(this.constructor.sharedState?.opened ?? {}).length;
-        const freshCount = Object.keys(fresh?.opened ?? {}).length;
-        // Apply only if server-side state differs, avoiding unnecessary canvas redraws.
-        if (fresh && (freshCount !== currentCount ||
-            JSON.stringify(fresh.openedByMaterial ?? fresh.opened) !== JSON.stringify(this.constructor.sharedState?.openedByMaterial ?? this.constructor.sharedState?.opened ?? {}))) {
-          console.info("[Fantasy Forge] polled updated state from GM", {currentCount, freshCount});
-          this.constructor.updateSharedState(fresh);
-        }
-      } catch (error) {
-        console.warn("[Fantasy Forge] state polling failed", error);
-      } finally {
-        this._statePollBusy = false;
-      }
-    }, 2000);
-  }
-
-  async _onClose(options) {
-    if (this._statePollTimer) window.clearInterval(this._statePollTimer);
-    this._statePollTimer = null;
-    this._statePollBusy = false;
-    return super._onClose(options);
-  }
-
-  _getOpened() {
-    const state = this.constructor.sharedState ?? {};
-    const materialId = this._selectedMaterial ?? MATERIALS[0].id;
-    // New material-aware state is preferred; legacy opened cells remain a safe fallback.
-    return state.openedByMaterial?.[materialId] ?? state.opened ?? {};
-  }
-
-  _updateForgeSelectionLabel() {
-    const material = MATERIALS.find(m => m.id === (this._selectedMaterial ?? MATERIALS[0].id));
-    const item = ITEM_TYPES.find(t => t.id === (this._selectedItem ?? ITEM_TYPES[0].id));
-    const label = this.element.querySelector("#forge-selection-summary");
-    if (label && material && item) label.textContent = `Материал: ${material.label} · Предмет: ${item.label}`;
-    const count = this.element.querySelector("#forge-opened-count");
-    if (count) count.textContent = `Раскрыто клеток: ${Object.keys(this._getOpened()).length}`;
-  }
-
-  _updateZoomLabel() {
-    const label = this.element.querySelector("#forge-zoom-value");
-    const view = this.constructor.viewState.get(this);
-    if (label && view) label.textContent = `${Math.round(view.zoom * 100)}%`;
-  }
-
-  _setupCanvas(canvas) {
-    const ctx = canvas.getContext("2d");
-    const state = this.constructor.sharedState ?? { opened: {} };
-    const opened = this._getOpened();
-    const cssWidth = canvas.clientWidth || 700;
-    const cssHeight = canvas.clientHeight || 650;
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(cssWidth * dpr);
-    canvas.height = Math.floor(cssHeight * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0,0,cssWidth,cssHeight);
-    ctx.fillStyle = "#20232a";
-    ctx.fillRect(0, 0, cssWidth, cssHeight);
-
-    const view = this.constructor.viewState.get(this) ?? {zoom:1,offsetX:0,offsetY:0};
-    ctx.save();
-    ctx.translate(view.offsetX, view.offsetY);
-    ctx.scale(view.zoom, view.zoom);
-
-    const cellW = cssWidth / GRID_SIZE;
-    const cellH = cssHeight / GRID_SIZE;
-    for (const entry of Object.values(opened)) {
-      ctx.fillStyle = entry.color;
-      ctx.fillRect(entry.x * cellW, entry.y * cellH, Math.ceil(cellW), Math.ceil(cellH));
-    }
-
-    // Render all 100x100 cell borders.
-    ctx.strokeStyle = "rgba(255,255,255,0.22)";
-    ctx.lineWidth = Math.max(0.35, 0.55 / view.zoom);
-    ctx.beginPath();
-    for (let i = 0; i <= GRID_SIZE; i++) {
-      const px = i * cellW, py = i * cellH;
-      ctx.moveTo(px, 0); ctx.lineTo(px, cssHeight);
-      ctx.moveTo(0, py); ctx.lineTo(cssWidth, py);
-    }
-    ctx.stroke();
-    ctx.restore();
-
-    canvas.onpointerdown = (event) => {
-      if (event.button !== 0) return;
-      const rect = canvas.getBoundingClientRect();
-      const localX = event.clientX - rect.left, localY = event.clientY - rect.top;
-      const stateView = this.constructor.viewState.get(this);
-      stateView.dragging = true;
-      stateView.dragStartX = localX;
-      stateView.dragStartY = localY;
-      stateView.startOffsetX = stateView.offsetX;
-      stateView.startOffsetY = stateView.offsetY;
-      stateView.didPan = false;
-      stateView.lastPointerId = event.pointerId;
-      canvas.setPointerCapture?.(event.pointerId);
-    };
-    canvas.onpointermove = (event) => {
-      const stateView = this.constructor.viewState.get(this);
-      if (!stateView?.dragging) return;
-      const rect = canvas.getBoundingClientRect();
-      const localX = event.clientX - rect.left, localY = event.clientY - rect.top;
-      const dx = localX - stateView.dragStartX, dy = localY - stateView.dragStartY;
-      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) stateView.didPan = true;
-      if (stateView.didPan) {
-        stateView.offsetX = stateView.startOffsetX + dx;
-        stateView.offsetY = stateView.startOffsetY + dy;
-        this._setupCanvas(canvas);
-        this._updateZoomLabel();
-      }
-    };
-    const stopDrag = () => {
-      const stateView = this.constructor.viewState.get(this);
-      if (stateView) stateView.dragging = false;
-    };
-    canvas.onpointerup = stopDrag;
-    canvas.onpointercancel = stopDrag;
-
-    canvas.onclick = (event) => {
-      const stateView = this.constructor.viewState.get(this);
-      if (stateView?.didPan) {
-        stateView.didPan = false;
-        return;
-      }
-      const rect = canvas.getBoundingClientRect();
-      const localX = (event.clientX - rect.left - view.offsetX) / view.zoom;
-      const localY = (event.clientY - rect.top - view.offsetY) / view.zoom;
-      const x = Math.floor(localX / cssWidth * GRID_SIZE);
-      const y = Math.floor(localY / cssHeight * GRID_SIZE);
-      if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) {
-        console.debug("[Fantasy Forge] click outside grid viewport", {x,y});
-        return;
-      }
-      console.info("[Fantasy Forge] cell click", {x,y,userId:game.user.id,isGM:game.user.isGM});
-      const request = { type: "reveal-request", x, y, material: this._selectedMaterial ?? MATERIALS[0].id, requester: game.user.id };
-      if (game.user.isGM) {
-        // GM-local click must be processed directly; Socket.IO may not echo to sender.
-        handleRevealRequest(request).catch((error) => console.error("[Fantasy Forge] local GM reveal error", error));
-      } else {
-        const gm = game.users.activeGM;
-        if (!gm) {
-          ui.notifications?.warn("Fantasy Forge: сейчас нет подключённого GM.");
-          console.warn("[Fantasy Forge] player reveal failed: no active GM");
-          return;
-        }
-        gm.query(`${MODULE_ID}.revealCell`, {x, y, material: request.material, requester: game.user.id}, {timeout: 15000})
-          .then((fresh) => {
-            if (fresh && (fresh.openedByMaterial || fresh.opened)) {
-              console.info("[Fantasy Forge] GM query acknowledged reveal", {
-                x, y, openedCount: Object.keys(fresh.opened ?? {}).length
-              });
-              this.constructor.updateSharedState(fresh);
-            } else {
-              console.warn("[Fantasy Forge] GM query returned no valid grid state", fresh);
-            }
-          })
-          .catch((error) => {
-            console.error("[Fantasy Forge] player reveal query failed", error);
-            ui.notifications?.error("Fantasy Forge: GM не подтвердил раскрытие клетки. Проверьте подключение GM.");
-          });
-        console.debug("[Fantasy Forge] player reveal query sent", {x,y,gm:gm.id});
-      }
-    };
-  }
-
-  _setupNavigation(canvas) {
-    const view = this.constructor.viewState.get(this);
-    const zoomIn = this.element.querySelector("[data-action='zoom-in']");
-    const zoomOut = this.element.querySelector("[data-action='zoom-out']");
-    const reset = this.element.querySelector("[data-action='zoom-reset']");
-    if (zoomIn) zoomIn.onclick = () => this._zoomAt(canvas, 1.25, canvas.clientWidth/2, canvas.clientHeight/2);
-    if (zoomOut) zoomOut.onclick = () => this._zoomAt(canvas, 0.8, canvas.clientWidth/2, canvas.clientHeight/2);
-    if (reset) reset.onclick = () => {
-      view.zoom = 1; view.offsetX = 0; view.offsetY = 0;
-      this._setupCanvas(canvas); this._updateZoomLabel();
-    };
-    canvas.onwheel = (event) => {
-      event.preventDefault();
-      const rect = canvas.getBoundingClientRect();
-      this._zoomAt(canvas, event.deltaY < 0 ? 1.15 : 0.87, event.clientX-rect.left, event.clientY-rect.top);
-    };
-  }
-
-  _zoomAt(canvas, factor, cursorX, cursorY) {
-    const view = this.constructor.viewState.get(this);
-    const oldZoom = view.zoom;
-    const nextZoom = Math.min(24, Math.max(1, oldZoom * factor));
-    const actualFactor = nextZoom / oldZoom;
-    view.offsetX = cursorX - (cursorX - view.offsetX) * actualFactor;
-    view.offsetY = cursorY - (cursorY - view.offsetY) * actualFactor;
-    view.zoom = nextZoom;
-    this._setupCanvas(canvas);
-    this._updateZoomLabel();
-  }
-}
-
-window.FantasyForge = { MODULE_ID, ForgeGridApp };
+window.FantasyForge={MODULE_ID,ForgeGridApp};
