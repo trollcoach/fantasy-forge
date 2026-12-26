@@ -85,7 +85,8 @@ const GENERATION_PROFILES = Object.freeze({
 function clampNumber(value, fallback, min, max, step = 1) {
   const numeric = Number(value);
   const safe = Number.isFinite(numeric) ? Math.min(max, Math.max(min, numeric)) : fallback;
-  return Math.round(safe / step) * step;
+  const decimalPlaces = String(step).split(".")[1]?.length ?? 0;
+  return Number((Math.round(safe / step) * step).toFixed(decimalPlaces));
 }
 function normalizeGenerationSettings(rawSettings) {
   const raw = isPlainObject(rawSettings) ? rawSettings : {};
