@@ -182,3 +182,66 @@
 @media (max-width: 760px) {
   .forge-palette-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+/* Dynamic GM color palette and named pattern library */
+.forge-palette-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px 9px;
+  max-height: 230px;
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid var(--color-border-light-2);
+  border-radius: 5px;
+}
+.forge-palette-color {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 5px;
+  border: 1px solid var(--color-border-light-2);
+  border-radius: 4px;
+  font-size: .82em;
+}
+.forge-palette-color input[type="color"] {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 25px;
+  padding: 1px;
+}
+.forge-pattern-library {
+  margin-top: 8px;
+  padding: 7px;
+  border: 1px solid var(--color-border-light-2);
+  border-radius: 5px;
+}
+.forge-pattern-library > summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 3px;
+}
+.forge-pattern-library-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  margin-top: 8px;
+}
+.forge-pattern-library-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: .86em;
+  font-weight: 600;
+  min-width: 0;
+}
+.forge-pattern-library-controls input,
+.forge-pattern-library-controls select { width: 100%; min-width: 0; }
+#forge-pattern-library-status { grid-column: 1 / -1; }
+@media (max-width: 760px) {
+  .forge-pattern-library-controls { grid-template-columns: 1fr; }
+  .forge-palette-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

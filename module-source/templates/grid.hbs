@@ -70,17 +70,13 @@
                   <output id="forge-stretch-value"></output>
                 </label>
                 <label class="forge-generation-field">
-                  <span>Количество цветов (2–4)</span>
-                  <input id="forge-color-count" type="number" min="2" max="4" step="1" value="4">
+                  <span>Количество цветов (2–256)</span>
+                  <input id="forge-color-count" type="number" min="2" max="256" step="1" value="4">
                 </label>
                 <div class="forge-palette-editor">
                   <strong>Палитра материала</strong>
-                  <div class="forge-palette-swatches">
-                    <label>Цвет 1 <input type="color" data-forge-palette-index="0"></label>
-                    <label>Цвет 2 <input type="color" data-forge-palette-index="1"></label>
-                    <label>Цвет 3 <input type="color" data-forge-palette-index="2"></label>
-                    <label>Цвет 4 <input type="color" data-forge-palette-index="3"></label>
-                  </div>
+                  <div id="forge-palette-swatches" class="forge-palette-swatches"></div>
+                  <p class="forge-editor-help">Все цветовые индексы сохраняются отдельно от HEX-значений. Практический предел интерфейса — 256 цветов.</p>
                 </div>
               </div>
               <div class="forge-generation-preview">
@@ -104,6 +100,23 @@
               <label>Цвет из палитры <select id="forge-brush-color-index"></select></label>
             </div>
             <p class="forge-editor-help">Полная скрытая сетка видна только активному GM. Включи её, затем кисть. Игроки увидят правку только в клетках, которые уже были открыты.</p>
+          </details>
+
+          <details id="forge-pattern-library" class="forge-pattern-library">
+            <summary>Библиотека паттернов GM</summary>
+            <div class="forge-pattern-library-controls">
+              <label>Название нового паттерна
+                <input id="forge-pattern-name" type="text" maxlength="80" placeholder="Например: Серебро — морозный узор">
+              </label>
+              <button id="forge-pattern-save" type="button">Сохранить текущий паттерн</button>
+              <label>Сохранённые паттерны
+                <select id="forge-pattern-library-list"></select>
+              </label>
+              <button id="forge-pattern-apply" type="button" disabled>Скопировать в текущий материал</button>
+              <button id="forge-pattern-delete" type="button" disabled>Удалить из библиотеки</button>
+              <span id="forge-pattern-library-status" class="forge-editor-help">Библиотека пока пуста.</span>
+            </div>
+            <p class="forge-editor-help">Сохраняются название, seed, параметры, палитра и ручные мазки кисти. Выбранный паттерн загружается в предпросмотр, а копирование изменяет только выбранный материал.</p>
           </details>
         </div>
       </section>
