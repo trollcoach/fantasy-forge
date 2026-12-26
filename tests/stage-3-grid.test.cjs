@@ -65,7 +65,7 @@ test("legacy full grid migrates to sparse manual overrides", () => {
   };
   const migrated = plain(grid.normalizePrivateMap(legacy, "legacy-seed"));
   assert.deepEqual(Object.keys(migrated.overridesByMaterial.iron), ["3,4"]);
-  assert.equal(migrated.schemaVersion, 2);
+  assert.equal(migrated.schemaVersion, 3);
   assert.equal(migrated.seed, "legacy-seed");
   assert.equal(grid.getCellFromPrivateMap(migrated, "iron", 3, 4).result, "Custom");
   assert.deepEqual(
@@ -617,7 +617,7 @@ test("extended palette colors remain deterministic and do not duplicate default 
   const b = grid.normalizeMaterialPalette("steel", null, 24);
   assert.deepEqual(plain(a), plain(b));
   assert.equal(new Set(a).size, 24);
-  assert.deepEqual(a.slice(0, 4), ["#5bc0de", "#8da8b8", "#d2e0e8", "#4d7186"]);
+  assert.deepEqual(plain(a.slice(0, 4)), ["#5bc0de", "#8da8b8", "#d2e0e8", "#4d7186"]);
 });
 
 test("private maps preserve independent seeds, settings, palettes and overrides per material", () => {
@@ -673,7 +673,7 @@ test("named material patterns round-trip seed, settings, palette and brush overr
   assert.equal(saved[0].name, "Frostvein");
   assert.equal(saved[0].seed, "library-seed");
   assert.equal(saved[0].generation.colorCount, 9);
-  assert.deepEqual(plain(saved[0].palette), palette);
+  assert.deepEqual(plain(saved[0].palette), plain(palette));
   assert.equal(saved[0].overrides["31,33"].colorIndex, 8);
 
   const normalized = grid.normalizePatternLibrary(saved);
@@ -695,7 +695,7 @@ test("pattern library requires a name, rejects duplicate names and can delete en
   const map = grid.normalizePrivateMap({ seed: "required-name-seed", overridesByMaterial: {} }, "fallback");
   assert.throws(() => grid.savePatternToLibrary([], map, "iron", "   "), /название/);
   const one = grid.savePatternToLibrary([], map, "iron", "Named Pattern");
-  assert.throws(() => grid.savePatternToLibrary(one, map, "steel", "Named Pattern"), /такое название/);
+  assert.throws(() => grid.savePatternToLibrary(one, map, "steel", "Named Pattern"), /таким названием/);
   assert.equal(grid.deletePatternFromLibrary(one, one[0].id).length, 0);
 });
 
