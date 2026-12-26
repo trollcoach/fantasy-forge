@@ -16,13 +16,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate manifest
         run: |
-          node -e "const m=require('./module-source/module.json'); if(m.id!=='fantasy-forge') process.exit(1); if(!/^\d+\.\d+\.\d+$/.test(m.version)) process.exit(1);"
+          node -e "const m=require('./module-source/module.json'); if(m.id!=='fantasy-forge') process.exit(1); if(!/^\\d+\\.\\d+\\.\\d+$/.test(m.version)) process.exit(1);"
       - name: Validate JavaScript syntax
-        run: node --check module-source/scripts/main.js
+        run: |
+          node --check module-source/scripts/main.js
+          node --check module-source/scripts/release-notifier.js
       - name: Validate template and stylesheet
         run: |
           test -s module-source/templates/grid.hbs
           test -s module-source/styles/forge.css
+      - name: Test grid engine and state validation
+        run: node --test tests/*.test.cjs
       - name: Package smoke test
         run: |
           mkdir -p build/fantasy-forge
