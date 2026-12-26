@@ -34,3 +34,12 @@ The validation workflow checks the manifest, JavaScript syntax, grid-engine unit
 The active GM can select four relief profiles (classic camouflage, soft hills, rugged terrain, elongated ridges), adjust patch size, boundary roughness, fine boundary detail, detail scale, stretch and palette color count, and inspect a 100×100 preview before generating. The preview uses the same deterministic color resolver, seed, selected material and settings as the generated hidden grid. Generation is blocked until the visible preview matches the current controls.
 
 Generation settings are stored with the GM-private map alongside the seed and sparse manual overrides. They are never sent to player clients. Existing maps without generation settings migrate to classic defaults, preserving the previous v0.2.7 camouflage appearance.
+
+
+## Collapsible GM tools and private brush editor (v0.2.10)
+
+The GM tools are collapsed behind a button and expand in normal document flow, never over the forge grid. The GM can generate a random seed, configure generation, change the selected material palette and inspect an exact 100×100 preview before applying the new grid. Patch size is 4–36 cells and color count is a numeric 2–4 input.
+
+Palettes are persisted in the GM-private map. Cells carry stable palette color indices so future gameplay rules can bind an index to an item type or attribute independently of its displayed hex color.
+
+The GM can privately display the complete generated grid and paint it with a square brush from 1 to 15 cells, selecting only existing color indices from the active material palette. Brush strokes are stored as sparse private overrides in a single settings write. Only cells already revealed to players are synchronized publicly; unrevealed edits remain private.

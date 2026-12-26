@@ -16,84 +16,96 @@
     {{#if isActiveGM}}
       {{#if privateMapAvailable}}
       <section id="forge-gm-editor" class="forge-gm-editor">
-        <div class="forge-editor-seed">
-          <label for="forge-seed-input">Seed</label>
-          <input id="forge-seed-input" type="text" maxlength="128" placeholder="Seed генерации">
-          <label class="forge-reset-opened-option" title="По умолчанию открытые клетки остаются на месте">
-            <input id="forge-reset-opened" type="checkbox">
-            Закрыть все открытые клетки
-          </label>
-          <button id="forge-generate-btn" type="button">Сгенерировать сетку</button>
-          <button id="forge-edit-toggle" type="button">Правка ВЫКЛ</button>
-        </div>
-
-        <details id="forge-generation-studio" class="forge-generation-studio" open>
-          <summary>Настройка генерации и предпросмотр</summary>
-          <div class="forge-generation-layout">
-            <div class="forge-generation-controls">
-              <label class="forge-generation-field">
-                <span>Тип рельефа</span>
-                <select id="forge-pattern-profile">
-                  <option value="classic">Классический камуфляж</option>
-                  <option value="soft">Плавный / холмистый</option>
-                  <option value="rugged">Скалистый / изрезанный</option>
-                  <option value="ridges">Вытянутые гряды</option>
-                </select>
-              </label>
-              <label class="forge-generation-field">
-                <span>Размер пятен</span>
-                <input id="forge-patch-scale" type="range" min="8" max="36" step="1">
-                <output id="forge-patch-scale-value"></output>
-              </label>
-              <label class="forge-generation-field">
-                <span>Неровность границ</span>
-                <input id="forge-edge-roughness" type="range" min="0" max="12" step="0.5">
-                <output id="forge-edge-roughness-value"></output>
-              </label>
-              <label class="forge-generation-field">
-                <span>Мелкие детали границ</span>
-                <input id="forge-edge-detail" type="range" min="0" max="8" step="0.5">
-                <output id="forge-edge-detail-value"></output>
-              </label>
-              <label class="forge-generation-field">
-                <span>Размер мелких деталей</span>
-                <input id="forge-detail-scale" type="range" min="4" max="20" step="1">
-                <output id="forge-detail-scale-value"></output>
-              </label>
-              <label class="forge-generation-field">
-                <span>Вытянутость пятен</span>
-                <input id="forge-stretch" type="range" min="1" max="3" step="0.1">
-                <output id="forge-stretch-value"></output>
-              </label>
-              <label class="forge-generation-field">
-                <span>Количество цветов</span>
-                <select id="forge-color-count">
-                  <option value="2">2 цвета</option>
-                  <option value="3">3 цвета</option>
-                  <option value="4">4 цвета</option>
-                </select>
-              </label>
-              <p class="forge-editor-help">Изменения автоматически обновляют образец. Рельеф «Вытянутые гряды» сам задаёт базовое вытяжение, а ползунок позволяет усилить его.</p>
-            </div>
-            <div class="forge-generation-preview">
-              <div class="forge-preview-heading">
-                <strong>Предпросмотр 100×100</strong>
-                <span id="forge-preview-status">Подготовка образца…</span>
-              </div>
-              <canvas id="forge-generation-preview-canvas" width="300" height="300" aria-label="Предпросмотр паттерна генерации"></canvas>
-              <button id="forge-preview-refresh" type="button">Обновить предпросмотр</button>
-              <p class="forge-editor-help">Тот же seed, материал и алгоритм будут применены к новой сетке.</p>
-            </div>
+        <button id="forge-gm-tools-toggle" class="forge-gm-tools-toggle" type="button" aria-expanded="false">
+          Инструменты GM ▼
+        </button>
+        <div id="forge-gm-tools-panel" hidden>
+          <div class="forge-editor-seed">
+            <label for="forge-seed-input">Seed</label>
+            <input id="forge-seed-input" type="text" maxlength="128" placeholder="Seed генерации">
+            <button id="forge-seed-random" type="button">Новый случайный seed</button>
+            <label class="forge-reset-opened-option" title="По умолчанию открытые клетки остаются на месте">
+              <input id="forge-reset-opened" type="checkbox">
+              Закрыть все открытые клетки
+            </label>
+            <button id="forge-generate-btn" type="button">Сгенерировать сетку</button>
           </div>
-        </details>
-        <div class="forge-editor-cell">
-          <label>X <input id="forge-cell-x" type="number" min="0" max="99" value="0"></label>
-          <label>Y <input id="forge-cell-y" type="number" min="0" max="99" value="0"></label>
-          <label>Цвет <input id="forge-cell-color" type="color" value="#7f858c"></label>
-          <label>Результат <input id="forge-cell-result" type="text" maxlength="160" placeholder="Содержимое клетки"></label>
-          <button id="forge-save-cell-btn" type="button">Сохранить правку клетки</button>
+
+          <details id="forge-generation-studio" class="forge-generation-studio" open>
+            <summary>Генерация рисунка и предпросмотр</summary>
+            <div class="forge-generation-layout">
+              <div class="forge-generation-controls">
+                <label class="forge-generation-field">
+                  <span>Тип рельефа</span>
+                  <select id="forge-pattern-profile">
+                    <option value="classic">Классический камуфляж</option>
+                    <option value="soft">Плавный / холмистый</option>
+                    <option value="rugged">Скалистый / изрезанный</option>
+                    <option value="ridges">Вытянутые гряды</option>
+                  </select>
+                </label>
+                <label class="forge-generation-field">
+                  <span>Размер пятен</span>
+                  <input id="forge-patch-scale" type="range" min="4" max="36" step="1">
+                  <output id="forge-patch-scale-value"></output>
+                </label>
+                <label class="forge-generation-field">
+                  <span>Неровность границ</span>
+                  <input id="forge-edge-roughness" type="range" min="0" max="12" step="0.5">
+                  <output id="forge-edge-roughness-value"></output>
+                </label>
+                <label class="forge-generation-field">
+                  <span>Мелкие детали границ</span>
+                  <input id="forge-edge-detail" type="range" min="0" max="8" step="0.5">
+                  <output id="forge-edge-detail-value"></output>
+                </label>
+                <label class="forge-generation-field">
+                  <span>Размер мелких деталей</span>
+                  <input id="forge-detail-scale" type="range" min="4" max="20" step="1">
+                  <output id="forge-detail-scale-value"></output>
+                </label>
+                <label class="forge-generation-field">
+                  <span>Вытянутость пятен</span>
+                  <input id="forge-stretch" type="range" min="1" max="3" step="0.1">
+                  <output id="forge-stretch-value"></output>
+                </label>
+                <label class="forge-generation-field">
+                  <span>Количество цветов (2–4)</span>
+                  <input id="forge-color-count" type="number" min="2" max="4" step="1" value="4">
+                </label>
+                <div class="forge-palette-editor">
+                  <strong>Палитра материала</strong>
+                  <div class="forge-palette-swatches">
+                    <label>Цвет 1 <input type="color" data-forge-palette-index="0"></label>
+                    <label>Цвет 2 <input type="color" data-forge-palette-index="1"></label>
+                    <label>Цвет 3 <input type="color" data-forge-palette-index="2"></label>
+                    <label>Цвет 4 <input type="color" data-forge-palette-index="3"></label>
+                  </div>
+                </div>
+              </div>
+              <div class="forge-generation-preview">
+                <div class="forge-preview-heading">
+                  <strong>Предпросмотр 100×100</strong>
+                  <span id="forge-preview-status">Подготовка образца…</span>
+                </div>
+                <canvas id="forge-generation-preview-canvas" width="300" height="300" aria-label="Предпросмотр паттерна генерации"></canvas>
+                <button id="forge-preview-refresh" type="button">Обновить предпросмотр</button>
+                <p class="forge-editor-help">Предпросмотр использует тот же seed, материал, цвета и параметры, что и будущая сетка.</p>
+              </div>
+            </div>
+          </details>
+
+          <details id="forge-brush-tools" class="forge-brush-tools">
+            <summary>Ручная правка уже созданной сетки</summary>
+            <div class="forge-brush-controls">
+              <button id="forge-open-grid-btn" type="button">Показать всю сетку GM</button>
+              <button id="forge-brush-mode-btn" type="button">Кисть ВЫКЛ</button>
+              <label>Размер кисти <input id="forge-brush-size" type="number" min="1" max="15" step="1" value="1"></label>
+              <label>Цвет из палитры <select id="forge-brush-color-index"></select></label>
+            </div>
+            <p class="forge-editor-help">Полная скрытая сетка видна только активному GM. Включи её, затем кисть. Игроки увидят правку только в клетках, которые уже были открыты.</p>
+          </details>
         </div>
-        <p class="forge-editor-help">Включи режим правки и щёлкни по клетке, чтобы загрузить её данные. Сохранение меняет приватную карту GM; игрокам клетка видна только после раскрытия.</p>
       </section>
       {{else}}
       <p class="forge-editor-help">Приватная карта GM недоступна на этом клиенте. Сетка не будет пересоздана автоматически.</p>
