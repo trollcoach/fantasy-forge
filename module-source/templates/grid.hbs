@@ -70,13 +70,20 @@
                   <output id="forge-stretch-value"></output>
                 </label>
                 <label class="forge-generation-field">
-                  <span>Количество цветов (2–256)</span>
-                  <input id="forge-color-count" type="number" min="2" max="256" step="1" value="4">
+                  <span>Количество цветов (2–10 000)</span>
+                  <input id="forge-color-count" type="number" min="2" max="10000" step="1" value="4">
                 </label>
                 <div class="forge-palette-editor">
                   <strong>Палитра материала</strong>
+                  <div class="forge-palette-pagination">
+                    <button id="forge-palette-page-prev" type="button" aria-label="Предыдущая страница цветов">‹</button>
+                    <label>Страница <input id="forge-palette-page-number" type="number" min="1" value="1"></label>
+                    <span id="forge-palette-page-count">из 1</span>
+                    <button id="forge-palette-page-next" type="button" aria-label="Следующая страница цветов">›</button>
+                    <span id="forge-palette-page-range">Цвета 1–4 из 4</span>
+                  </div>
                   <div id="forge-palette-swatches" class="forge-palette-swatches"></div>
-                  <p class="forge-editor-help">Все цветовые индексы сохраняются отдельно от HEX-значений. Практический предел интерфейса — 256 цветов.</p>
+                  <p class="forge-editor-help">Все цвета доступны для редактирования по страницам по 64 цвета. Цветовой индекс сохраняется независимо от HEX-значения.</p>
                 </div>
               </div>
               <div class="forge-generation-preview">
@@ -97,7 +104,8 @@
               <button id="forge-open-grid-btn" type="button">Показать всю сетку GM</button>
               <button id="forge-brush-mode-btn" type="button">Кисть ВЫКЛ</button>
               <label>Размер кисти <input id="forge-brush-size" type="number" min="1" max="15" step="1" value="1"></label>
-              <label>Цвет из палитры <select id="forge-brush-color-index"></select></label>
+              <label>Индекс цвета <input id="forge-brush-color-index" type="number" min="0" max="3" step="1" value="0"></label>
+              <span id="forge-brush-color-preview" class="forge-brush-color-preview" aria-live="polite"></span>
             </div>
             <p class="forge-editor-help">Полная скрытая сетка видна только активному GM. Включи её, затем кисть. Игроки увидят правку только в клетках, которые уже были открыты.</p>
           </details>

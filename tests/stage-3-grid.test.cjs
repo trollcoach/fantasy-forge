@@ -592,7 +592,7 @@ test("players and GM do not send a request for a cell already in public state", 
 
 
 test("palette and color generation support more than four colors with stable indexes", () => {
-  for (const count of [2, 4, 5, 12, 64, 256]) {
+  for (const count of [2, 4, 5, 12, 64, 256, 10000]) {
     const settings = grid.normalizeGenerationSettings({ colorCount: count });
     assert.equal(settings.colorCount, count);
     const palette = grid.normalizeMaterialPalette("iron", null, count);
@@ -706,7 +706,8 @@ test("pattern library rejects malformed entries and safely caps palette and libr
     { name: "bad target", targetType: "material", materialId: "unknown", seed: "bad" }
   ];
   assert.equal(grid.normalizePatternLibrary(malformed).length, 0);
-  assert.equal(grid.normalizeGenerationSettings({ colorCount: 9999 }).colorCount, 256);
+  assert.equal(grid.normalizeGenerationSettings({ colorCount: 9999 }).colorCount, 9999);
+  assert.equal(grid.normalizeGenerationSettings({ colorCount: 10001 }).colorCount, 10000);
 });
 
 
@@ -776,4 +777,46 @@ test("applying a library pattern to one metal preserves every other metal grid",
   assert.equal(applied.overridesByMaterial.steel["4,5"], undefined);
   assert.equal(applied.overridesByMaterial.iron["4,5"], undefined);
   assert.equal(grid.getMaterialSeed(applied, "silver"), grid.getMaterialSeed(starting, "silver"));
+});
+
+
+test("10,000 color slots are unique and deterministically addressable", () => {
+  const paletteA = grid.normalizeMaterialPalette("iron", null, 10000);
+  const paletteB = grid.normalizeMaterialPalette("iron", null, 10000);
+  assert.equal(paletteA.length, 10000);
+  assert.equal(new Set(paletteA).size, 10000);
+  assert.deepEqual(plain(paletteA), plain(paletteB));
+  assert.equal(paletteA[0], "#7f858c");
+  assert.equal(paletteA[3], "#c1c6cb");
+});
+
+test("palette editor pages cover every color exactly once without mounting all fields", () => {
+  const count = 10000;
+  const pages = [];
+  for (let page = 0; page < Math.ceil(count / 64); page++) {
+    pages.push(grid.getPalettePageBounds(count, page, 64));
+  }
+  assert.equal(pages.length, 157);
+  assert.equal(pages[0].start, 0);
+  assert.equal(pages[0].end, 64);
+  assert.equal(pages.at(-1).start, 9984);
+  assert.equal(pages.at(-1).end, 10000);
+  assert.equal(pages.at(-1).end - pages.at(-1).start, 16);
+  assert.equal(pages.reduce((total, page) => total + page.end - page.start, 0), 10000);
+  assert.equal(grid.getPalettePageBounds(10000, 999, 64).page, 156);
+});
+
+test("extended 10,000th color index survives generator, private map and brush", () => {
+  const palette = grid.normalizeMaterialPalette("silver", null, 10000);
+  const map = grid.normalizePrivateMap({
+    seedByMaterial: { silver: "max-palette-seed" },
+    generationByMaterial: { silver: { colorCount: 10000 } },
+    paletteByMaterial: { silver: palette },
+    overridesByMaterial: {}
+  }, "fallback");
+  const painted = grid.applyBrushStamp(map, "silver", 10, 10, 1, 9999);
+  const reloaded = grid.normalizePrivateMap(plain(painted), "fallback");
+  const cell = grid.getCellFromPrivateMap(reloaded, "silver", 10, 10);
+  assert.equal(cell.colorIndex, 9999);
+  assert.equal(cell.color, palette[9999]);
 });

@@ -7,7 +7,9 @@ const GRID_SIZE = 100;
 const GRID_CELLS = GRID_SIZE * GRID_SIZE;
 const PRIVATE_SCHEMA_VERSION = 3;
 const PATTERN_LIBRARY_KEY = "gmPatternLibrary";
-const MAX_COLOR_COUNT = 256;
+const MAX_COLOR_COUNT = GRID_CELLS;
+const PALETTE_PAGE_SIZE = 64;
+const MAX_PATTERN_LIBRARY_STORAGE_BYTES = 4 * 1024 * 1024;
 const MAX_PATTERN_LIBRARY_ENTRIES = 200;
 const MAX_PATTERN_NAME_LENGTH = 80;
 const QUERY_STATE = `${MODULE_ID}.getGridState`;
@@ -46,24 +48,29 @@ function makeExtendedPaletteColor(materialId, index) {
   const material = getMaterial(materialId);
   if (!material) return "#7f858c";
   if (index < material.palette.length) return material.palette[index];
-  const baseHue = ({ iron: 215, steel: 195, silver: 220, mithril: 270 })[materialId] ?? 210;
-  const hue = (baseHue + (index - material.palette.length + 1) * 137.508) % 360;
-  const saturation = 34 + ((index * 17) % 35);
-  const lightness = 38 + ((index * 23) % 30);
-  const s = saturation / 100, l = lightness / 100;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const h = hue / 60;
-  const x = c * (1 - Math.abs((h % 2) - 1));
-  let rgb = [0, 0, 0];
-  if (h < 1) rgb = [c, x, 0];
-  else if (h < 2) rgb = [x, c, 0];
-  else if (h < 3) rgb = [0, c, x];
-  else if (h < 4) rgb = [0, x, c];
-  else if (h < 5) rgb = [x, 0, c];
-  else rgb = [c, 0, x];
-  const m = l - c / 2;
-  return "#" + rgb.map(value => Math.round((value + m) * 255).toString(16).padStart(2, "0")).join("");
+
+  // Grid capacity is 10,000 cells. A reversible permutation of an 18-bit
+  // RGB lattice gives every extra palette index its own deterministic color.
+  const slot = index - material.palette.length;
+  const code = (slot * 2654435761) % 262144; // odd multiplier: permutation modulo 2^18
+  const channel = value => 32 + value * 3;   // keep all channels away from near-black
+  const red = channel((code >> 12) & 63);
+  const green = channel((code >> 6) & 63);
+  const blue = channel(code & 63);
+  return "#" + [red, green, blue]
+    .map(value => value.toString(16).padStart(2, "0"))
+    .join("");
 }
+
+function getPalettePageBounds(totalCount, pageIndex, pageSize = PALETTE_PAGE_SIZE) {
+  const count = Math.round(clampNumber(totalCount, 0, 0, MAX_COLOR_COUNT, 1));
+  const size = Math.max(1, Math.round(clampNumber(pageSize, PALETTE_PAGE_SIZE, 1, 512, 1)));
+  const pageCount = Math.max(1, Math.ceil(count / size));
+  const page = Math.round(clampNumber(pageIndex, 0, 0, pageCount - 1, 1));
+  const start = page * size;
+  return { page, pageCount, start, end: Math.min(count, start + size), count };
+}
+
 function normalizeMaterialPalette(materialId, rawPalette, requestedCount) {
   const material = getMaterial(materialId);
   if (!material) return [];
@@ -233,7 +240,7 @@ function renderPatternPreview(canvas, seed, materialId, rawSettings, rawPalette)
   if (!canvas || !getMaterial(materialId)) return null;
   const settings = normalizeGenerationSettings(rawSettings);
   const material = getMaterial(materialId);
-  const palette = normalizeMaterialPalette(materialId, rawPalette);
+  const palette = normalizeMaterialPalette(materialId, rawPalette, settings.colorCount);
   const cssSize = Math.max(180, Math.min(360, canvas.clientWidth || 300));
   const dpr = Math.max(1, window.devicePixelRatio || 1);
   const pixelSize = Math.round(cssSize * dpr);
@@ -951,7 +958,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const previewButton = editor.querySelector("#forge-preview-refresh");
     const showGridButton = editor.querySelector("#forge-open-grid-btn");
     const brushModeButton = editor.querySelector("#forge-brush-mode-btn");
-    const brushColorSelect = editor.querySelector("#forge-brush-color-index");
+    const brushColorIndexInput = editor.querySelector("#forge-brush-color-index");
+    const brushColorPreview = editor.querySelector("#forge-brush-color-preview");
+    const palettePageInput = editor.querySelector("#forge-palette-page-number");
+    const palettePageTotal = editor.querySelector("#forge-palette-page-count");
+    const palettePageRange = editor.querySelector("#forge-palette-page-range");
+    const palettePagePrev = editor.querySelector("#forge-palette-page-prev");
+    const palettePageNext = editor.querySelector("#forge-palette-page-next");
     const libraryNameInput = editor.querySelector("#forge-pattern-name");
     const librarySelect = editor.querySelector("#forge-pattern-library-list");
     const librarySaveButton = editor.querySelector("#forge-pattern-save");
@@ -970,6 +983,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
 
     let paletteDraft = [];
+    let palettePage = 0;
     const materialId = () => this._material || MATERIALS[0].id;
     const getLibrary = () => normalizePatternLibrary(game.settings.get(MODULE_ID, PATTERN_LIBRARY_KEY));
     const readSettings = () => normalizeGenerationSettings({
@@ -982,9 +996,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       colorCount: colorCountInput.value
     });
     const readPalette = () => {
-      const inputs = Array.from(paletteContainer.querySelectorAll("[data-forge-palette-index]"));
-      const raw = inputs.map(input => input.value);
-      return normalizeMaterialPalette(materialId(), raw.length ? raw : paletteDraft, readSettings().colorCount);
+      return normalizeMaterialPalette(materialId(), paletteDraft, readSettings().colorCount);
     };
     const updateValueLabels = settings => {
       editor.querySelector("#forge-patch-scale-value").textContent = settings.patchScale + " клеток";
@@ -993,11 +1005,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       editor.querySelector("#forge-detail-scale-value").textContent = settings.detailScale + " клеток";
       editor.querySelector("#forge-stretch-value").textContent = settings.stretch.toFixed(1) + "×";
     };
-    const renderPaletteInputs = (sourcePalette = paletteDraft, requestedCount = readSettings().colorCount) => {
-      const count = Math.round(clampNumber(requestedCount, 4, 2, MAX_COLOR_COUNT, 1));
-      paletteDraft = normalizeMaterialPalette(materialId(), sourcePalette, count);
+    const renderPalettePage = () => {
+      const settings = readSettings();
+      const bounds = getPalettePageBounds(settings.colorCount, palettePage);
+      palettePage = bounds.page;
       paletteContainer.replaceChildren();
-      for (let index = 0; index < count; index++) {
+
+      for (let index = bounds.start; index < bounds.end; index++) {
         const label = document.createElement("label");
         label.className = "forge-palette-color";
         const text = document.createElement("span");
@@ -1018,18 +1032,43 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         label.append(text, input);
         paletteContainer.append(label);
       }
+
+      palettePageInput.value = String(bounds.page + 1);
+      palettePageInput.max = String(bounds.pageCount);
+      palettePageTotal.textContent = "из " + bounds.pageCount;
+      palettePageRange.textContent = bounds.count
+        ? "Цвета " + (bounds.start + 1) + "–" + bounds.end + " из " + bounds.count
+        : "Палитра пуста";
+      palettePagePrev.disabled = bounds.page <= 0;
+      palettePageNext.disabled = bounds.page >= bounds.pageCount - 1;
+    };
+
+    const renderPaletteInputs = (sourcePalette = paletteDraft, requestedCount = readSettings().colorCount) => {
+      const count = Math.round(clampNumber(requestedCount, 4, 2, MAX_COLOR_COUNT, 1));
+      const nextPalette = normalizeMaterialPalette(materialId(), sourcePalette, count);
+      const oldPage = palettePage;
+      paletteDraft = nextPalette;
+      const pages = Math.max(1, Math.ceil(count / PALETTE_PAGE_SIZE));
+      palettePage = Math.min(oldPage, pages - 1);
+      renderPalettePage();
+    };
+
+    const updateBrushColorPreview = () => {
+      const palette = getMaterialPalette(privateGridCache, materialId());
+      const index = Math.round(clampNumber(brushColorIndexInput.value, 0, 0, palette.length - 1, 1));
+      brushColorIndexInput.value = String(index);
+      brushColorIndexInput.max = String(Math.max(0, palette.length - 1));
+      const color = palette[index] || palette[0];
+      brushColorPreview.style.backgroundColor = color;
+      brushColorPreview.title = "Индекс " + index + " · " + color;
+      brushColorPreview.textContent = "Цвет " + (index + 1) + " · " + color;
     };
     const updateBrushPalette = () => {
       const palette = getMaterialPalette(privateGridCache, materialId());
-      const oldValue = Number(brushColorSelect.value || 0);
-      brushColorSelect.replaceChildren();
-      palette.forEach((color, index) => {
-        const option = document.createElement("option");
-        option.value = String(index);
-        option.textContent = "Цвет " + (index + 1) + " · " + color;
-        brushColorSelect.append(option);
-      });
-      brushColorSelect.value = String(Math.min(oldValue, palette.length - 1));
+      brushColorIndexInput.max = String(Math.max(0, palette.length - 1));
+      const current = Number(brushColorIndexInput.value || 0);
+      brushColorIndexInput.value = String(Math.min(Math.max(0, current), palette.length - 1));
+      updateBrushColorPreview();
     };
     const setEditorToMaterial = (map, useSavedMap = true) => {
       const target = materialId();
@@ -1138,19 +1177,32 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     brushModeButton.textContent = "Кисть ВЫКЛ";
     showGridButton.textContent = "Показать всю сетку GM";
 
+    palettePagePrev.onclick = () => {
+      palettePage = Math.max(0, palettePage - 1);
+      renderPalettePage();
+    };
+    palettePageNext.onclick = () => {
+      const maxPage = Math.max(0, Math.ceil(readSettings().colorCount / PALETTE_PAGE_SIZE) - 1);
+      palettePage = Math.min(maxPage, palettePage + 1);
+      renderPalettePage();
+    };
+    palettePageInput.addEventListener("change", () => {
+      const maxPage = Math.max(1, Math.ceil(readSettings().colorCount / PALETTE_PAGE_SIZE));
+      palettePage = Math.round(clampNumber(Number(palettePageInput.value) - 1, 0, 0, maxPage - 1, 1));
+      renderPalettePage();
+    });
+    brushColorIndexInput.addEventListener("input", updateBrushColorPreview);
+    brushColorIndexInput.addEventListener("change", updateBrushColorPreview);
+
     colorCountInput.addEventListener("input", () => {
-      const currentInputs = Array.from(paletteContainer.querySelectorAll("[data-forge-palette-index]"));
-      const oldPalette = currentInputs.map(input => input.value);
       const newCount = normalizeGenerationSettings({ colorCount: colorCountInput.value }).colorCount;
-      renderPaletteInputs(oldPalette, newCount);
+      renderPaletteInputs(paletteDraft, newCount);
       schedulePreview();
     });
     colorCountInput.addEventListener("change", () => {
-      const currentInputs = Array.from(paletteContainer.querySelectorAll("[data-forge-palette-index]"));
-      const oldPalette = currentInputs.map(input => input.value);
       const settings = readSettings();
       colorCountInput.value = settings.colorCount;
-      renderPaletteInputs(oldPalette, settings.colorCount);
+      renderPaletteInputs(paletteDraft, settings.colorCount);
       schedulePreview();
     });
     for (const input of [
@@ -1746,7 +1798,7 @@ window.FantasyForge = {
   grid: {
     size: GRID_SIZE, hashIndex, getPatchColorIndex, createPatchColorResolver, normalizeGenerationSettings,
     GENERATION_DEFAULTS, GENERATION_PROFILES, renderPatternPreview, getSquareGridGeometry,
-    normalizeMaterialPalette, getMaterialPalette, getMaterialSeed, getMaterialGeneration,
+    normalizeMaterialPalette, getPalettePageBounds, getMaterialPalette, getMaterialSeed, getMaterialGeneration,
     generateCell, normalizeCell, normalizePrivateMap, sanitizePublicState,
     getCellFromPrivateMap, buildPrivateGridSnapshot, applyBrushStamp,
     normalizePatternLibrary, savePatternToLibrary, applyLibraryPatternToMaterial, deletePatternFromLibrary,

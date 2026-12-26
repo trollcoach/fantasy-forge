@@ -59,3 +59,10 @@ Each material has an independent seed, generation settings, palette and sparse b
 A selected library entry previews its seed/settings/colors before the GM copies it into the currently selected material grid. Applying an entry changes only that target material's seed, settings, palette and manual overrides; the other material grids remain unchanged. The data format reserves an attributes target type for a future characteristics grid.
 
 The palette editor dynamically creates one color input per configured color. It supports 2–256 colors to avoid unbounded browser DOM/memory growth while removing the previous four-color ceiling. Cell colorIndex remains stable and is independent of each palette's HEX values. The same index is used by generation, brush editing, private overrides and public revealed cells.
+
+
+## Full grid-capacity color palettes (v0.2.13)
+
+The palette supports 2 to 10,000 color indices: one unique color index for every cell in the 100×100 grid. This is the meaningful upper bound for a 10,000-cell board; larger palettes could never be represented by additional cells. Existing four material colors stay at indices 0–3. Additional colors are generated deterministically and uniquely for the remaining indices.
+
+To keep the Foundry interface responsive with very large palettes, the GM editor mounts 64 color controls per page. Every index remains editable through pagination; all palette values remain in memory and are saved together. The brush chooses a color by numeric palette index and displays its current color swatch, avoiding thousands of dropdown options.
