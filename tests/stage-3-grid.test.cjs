@@ -291,18 +291,16 @@ test("an inactive GM client cannot answer queries as the authority", async () =>
 
 test("camouflage generator creates broad deterministic color patches", () => {
   const colors = new Map();
+  const resolve = grid.createPatchColorResolver("camo-seed", "iron");
   for (let y = 0; y < 100; y++) {
     for (let x = 0; x < 100; x++) {
-      const index = grid.getPatchColorIndex("camo-seed", "iron", x, y);
+      const index = resolve(x, y);
       colors.set(index, (colors.get(index) || 0) + 1);
     }
   }
   assert.ok(colors.size >= 3, "the map should use several palette colors");
   assert.ok([...colors.values()].every(count => count > 100), "colors should occupy broad areas");
-  assert.equal(
-    grid.getPatchColorIndex("camo-seed", "iron", 25, 30),
-    grid.getPatchColorIndex("camo-seed", "iron", 25, 30)
-  );
+  assert.equal(resolve(25, 30), grid.createPatchColorResolver("camo-seed", "iron")(25, 30));
 });
 
 test("seed change can either keep or reset every material's open cells", () => {
@@ -390,4 +388,33 @@ test("preview resolver and generated cells use the same selected settings", () =
     const cell = grid.generateCell("preview-seed", "steel", point[0], point[1], settings);
     assert.equal(cell.color, palette[resolver(point[0], point[1])]);
   }
+});
+
+
+test("GM preview paints a full 100x100 sample and returns the normalized selected settings", () => {
+  let fillCalls = 0;
+  const context = {
+    fillStyle: "",
+    imageSmoothingEnabled: true,
+    setTransform() {},
+    clearRect() {},
+    fillRect() { fillCalls++; }
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    clientWidth: 240,
+    getContext() { return context; }
+  };
+  const settings = {
+    profile: "soft", patchScale: 24, edgeRoughness: 4.5,
+    edgeDetail: 2, detailScale: 12, stretch: 1.3, colorCount: 3
+  };
+  const preview = grid.renderPatternPreview(canvas, "preview-seed", "iron", settings);
+  assert.equal(canvas.width, 240);
+  assert.equal(canvas.height, 240);
+  assert.ok(fillCalls >= 10000, "preview should render all grid cells");
+  assert.deepEqual(plain(preview.settings), settings);
+  assert.equal(preview.seed, "preview-seed");
+  assert.equal(preview.materialId, "iron");
 });
