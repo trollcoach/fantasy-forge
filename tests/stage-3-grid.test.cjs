@@ -820,3 +820,44 @@ test("extended 10,000th color index survives generator, private map and brush", 
   assert.equal(cell.colorIndex, 9999);
   assert.equal(cell.color, palette[9999]);
 });
+
+
+test("resetting one material's public discoveries leaves every other material untouched", () => {
+  const original = grid.sanitizePublicState({
+    revision: 40,
+    openedByMaterial: {
+      iron: { "1,1": { x: 1, y: 1, color: "#7f858c", result: "A", itemType: "sword" } },
+      steel: { "2,2": { x: 2, y: 2, color: "#5bc0de", result: "B", itemType: "axe" } },
+      silver: { "3,3": { x: 3, y: 3, color: "#d9dce2", result: "C", itemType: "shield" } }
+    }
+  });
+  const result = plain(grid.buildPublicStateAfterMaterialSeedChange(original, "steel", true));
+  assert.equal(Object.keys(result.openedByMaterial.iron).length, 1);
+  assert.equal(Object.keys(result.openedByMaterial.steel).length, 0);
+  assert.equal(Object.keys(result.openedByMaterial.silver).length, 1);
+  assert.equal(result.revision, 41);
+});
+
+test("material reset is a no-op when reset is unchecked or target has no opened cells", () => {
+  const original = grid.sanitizePublicState({
+    revision: 8,
+    openedByMaterial: {
+      iron: { "1,1": { x: 1, y: 1, color: "#7f858c", result: "A", itemType: "sword" } }
+    }
+  });
+  const kept = plain(grid.buildPublicStateAfterMaterialSeedChange(original, "iron", false));
+  const empty = plain(grid.buildPublicStateAfterMaterialSeedChange(original, "steel", true));
+  assert.equal(kept.revision, 8);
+  assert.equal(empty.revision, 8);
+  assert.equal(Object.keys(kept.openedByMaterial.iron).length, 1);
+  assert.equal(Object.keys(empty.openedByMaterial.iron).length, 1);
+});
+
+test("palette maximum equals the number of cells and every cell can have a distinct color index", () => {
+  const settings = grid.normalizeGenerationSettings({ colorCount: 10000 });
+  assert.equal(settings.colorCount, 10000);
+  const palette = grid.normalizeMaterialPalette("steel", null, settings.colorCount);
+  assert.equal(palette.length, 10000);
+  assert.equal(new Set(palette).size, 10000);
+  assert.equal(grid.getPalettePageBounds(10000, 156, 64).end, 10000);
+});

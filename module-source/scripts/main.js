@@ -500,7 +500,12 @@ function savePatternToLibrary(rawLibrary, privateMap, materialId, rawName) {
     createdAt: Date.now()
   };
   if (!pattern.seed) throw new Error("У текущего материала нет применённого seed.");
-  return [...library, pattern];
+  const updated = [...library, pattern];
+  const estimatedBytes = JSON.stringify(updated).length * 2;
+  if (estimatedBytes > MAX_PATTERN_LIBRARY_STORAGE_BYTES) {
+    throw new Error("Библиотека превысит безопасный лимит хранения 4 МБ. Удали старые паттерны или сохрани сетку с меньшим количеством ручных правок.");
+  }
+  return updated;
 }
 function applyLibraryPatternToMaterial(privateMap, rawPattern, targetMaterialId) {
   const pattern = normalizePatternLibrary([rawPattern])[0];
@@ -548,6 +553,16 @@ function buildPublicStateAfterSeedChange(rawState, resetOpened) {
   const state = sanitizePublicState(rawState);
   if (!resetOpened) return state;
   state.openedByMaterial = Object.fromEntries(MATERIALS.map(material => [material.id, {}]));
+  state.revision += 1;
+  return state;
+}
+
+function buildPublicStateAfterMaterialSeedChange(rawState, materialId, resetOpened) {
+  const state = sanitizePublicState(rawState);
+  if (!resetOpened || !getMaterial(materialId)) return state;
+  const opened = state.openedByMaterial[materialId];
+  if (!Object.keys(opened).length) return state;
+  state.openedByMaterial[materialId] = {};
   state.revision += 1;
   return state;
 }
@@ -1261,10 +1276,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
       const resetOpened = Boolean(resetOpenedInput.checked);
       const currentState = getStoredPublicState();
-      const openedCount = countOpenedCells(currentState);
+      const openedCount = Object.keys(currentState.openedByMaterial[targetMaterialId] ?? {}).length;
       if (resetOpened && openedCount > 0) {
         const confirmed = window.confirm(
-          "Закрыть все " + openedCount + " уже открытых клеток во всех материалах? Это действие нельзя отменить."
+          "Закрыть " + openedCount + " открытых клеток материала «" + getMaterial(targetMaterialId).label + "»? Остальные материалы не изменятся."
         );
         if (!confirmed) return;
       }
@@ -1295,7 +1310,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         brushModeButton.textContent = "Кисть ВЫКЛ";
 
         if (resetOpened) {
-          const nextState = buildPublicStateAfterSeedChange(currentState, true);
+          const nextState = buildPublicStateAfterMaterialSeedChange(currentState, targetMaterialId, true);
           await game.settings.set(MODULE_ID, STATE_KEY, nextState);
           this.constructor.updateSharedState(nextState);
           broadcastGridChanged();
@@ -1367,9 +1382,15 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         loadPatternIntoPreview(pattern);
         return ui.notifications.info("Предпросмотр паттерна загружен. Проверь его и нажми копирование ещё раз.");
       }
+      const resetOpened = Boolean(resetOpenedInput.checked);
+      const currentState = getStoredPublicState();
+      const openedCount = Object.keys(currentState.openedByMaterial[targetMaterialId] ?? {}).length;
+      const resetText = resetOpened && openedCount
+        ? " Будут закрыты " + openedCount + " уже открытых клеток этого материала."
+        : " Уже открытые клетки этого материала останутся прежними.";
       const confirmed = window.confirm(
         "Скопировать паттерн «" + pattern.name + "» в сетку «" +
-        getMaterial(targetMaterialId).label + "»? Seed и ручные изменения этой сетки будут заменены."
+        getMaterial(targetMaterialId).label + "»? Seed и ручные изменения этой сетки будут заменены." + resetText
       );
       if (!confirmed) return;
       try {
@@ -1380,6 +1401,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
+        if (resetOpened && openedCount > 0) {
+          const nextState = buildPublicStateAfterMaterialSeedChange(currentState, targetMaterialId, true);
+          await game.settings.set(MODULE_ID, STATE_KEY, nextState);
+          this.constructor.updateSharedState(nextState);
+          broadcastGridChanged();
+        }
         setEditorToMaterial(nextMap, true);
         showGridButton.textContent = "Показать всю сетку GM";
         brushModeButton.textContent = "Кисть ВЫКЛ";
@@ -1802,6 +1829,7 @@ window.FantasyForge = {
     generateCell, normalizeCell, normalizePrivateMap, sanitizePublicState,
     getCellFromPrivateMap, buildPrivateGridSnapshot, applyBrushStamp,
     normalizePatternLibrary, savePatternToLibrary, applyLibraryPatternToMaterial, deletePatternFromLibrary,
-    countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick, buildPublicStateAfterSeedChange
+    countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
+    buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange
   }
 };
