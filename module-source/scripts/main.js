@@ -64,11 +64,55 @@ function hashIndex(seed, x, y, count) {
   }
   return (hash >>> 0) % count;
 }
+
+// Deterministic, spatially correlated camouflage field. Nearby cells share
+// broad color regions instead of receiving independent per-cell colors.
+function hashUnit(seed, x, y) {
+  return hashIndex(seed, x, y, 100000) / 99999;
+}
+function smoothNoise2D(seed, x, y, period) {
+  const gx = Math.floor(x / period), gy = Math.floor(y / period);
+  const tx = x / period - gx, ty = y / period - gy;
+  const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+  const a = hashUnit(seed, gx, gy), b = hashUnit(seed, gx + 1, gy);
+  const c = hashUnit(seed, gx, gy + 1), d = hashUnit(seed, gx + 1, gy + 1);
+  const top = a + (b - a) * sx, bottom = c + (d - c) * sx;
+  return (top + (bottom - top) * sy) * 2 - 1;
+}
+function getPatchColorIndex(seed, materialId, x, y) {
+  const material = getMaterial(materialId);
+  if (!material) return 0;
+  const fieldSeed = \`\${seed}:camouflage:\${materialId}\`;
+  const spacing = 18;
+  const px = x + smoothNoise2D(\`\${fieldSeed}:warp-x\`, x, y, 25) * 5.5;
+  const py = y + smoothNoise2D(\`\${fieldSeed}:warp-y\`, x, y, 25) * 5.5;
+  const baseX = Math.floor(px / spacing), baseY = Math.floor(py / spacing);
+  let nearest = Infinity, siteX = 0, siteY = 0;
+
+  // Jittered Voronoi sites with smooth domain warping create broad,
+  // irregular islands similar to camouflage patches.
+  for (let gy = baseY - 2; gy <= baseY + 2; gy++) {
+    for (let gx = baseX - 2; gx <= baseX + 2; gx++) {
+      const jx = (hashIndex(\`\${fieldSeed}:site-x\`, gx, gy, 10001) / 10000 - 0.5) * 8;
+      const jy = (hashIndex(\`\${fieldSeed}:site-y\`, gx, gy, 10001) / 10000 - 0.5) * 8;
+      const dx = px - ((gx + 0.5) * spacing + jx);
+      const dy = py - ((gy + 0.5) * spacing + jy);
+      const distance = dx * dx + dy * dy;
+      if (distance < nearest) {
+        nearest = distance;
+        siteX = gx;
+        siteY = gy;
+      }
+    }
+  }
+  return hashIndex(\`\${fieldSeed}:patch-color\`, siteX, siteY, material.palette.length);
+}
+
 function generateCell(seed, materialId, x, y) {
   const material = getMaterial(materialId);
   if (!material || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return null;
-  const colorIndex = hashIndex(`${seed}:${material.id}`, x, y, material.palette.length);
+  const colorIndex = getPatchColorIndex(seed, material.id, x, y);
   const itemIndex = hashIndex(`${seed}:item:${material.id}`, x, y, ITEMS.length);
   const item = ITEMS[itemIndex];
   return { x, y, color: material.palette[colorIndex], result: `${material.label}: ${item.label}`, itemType: item.id };
@@ -171,6 +215,14 @@ function countOpenedCells(state) {
   return MATERIALS.reduce((sum, material) =>
     sum + Object.keys(state?.openedByMaterial?.[material.id] ?? {}).length, 0);
 }
+function buildPublicStateAfterSeedChange(rawState, resetOpened) {
+  const state = sanitizePublicState(rawState);
+  if (!resetOpened) return state;
+  state.openedByMaterial = Object.fromEntries(MATERIALS.map(material => [material.id, {}]));
+  state.revision += 1;
+  return state;
+}
+
 function getCellFromPrivateMap(privateMap, materialId, x, y) {
   if (!privateMap || !getMaterial(materialId) || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return null;
@@ -484,19 +536,41 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     generate.onclick = async () => {
       const seed = normalizeSeed(seedInput.value);
       if (!seed) return ui.notifications.warn("Укажи seed (не более 128 символов).");
+
+      const resetOpened = Boolean(editor.querySelector("#forge-reset-opened")?.checked);
+      const currentState = getStoredPublicState();
+      const openedCount = countOpenedCells(currentState);
+      if (resetOpened && openedCount > 0) {
+        const confirmed = window.confirm(
+          \`Закрыть все \${openedCount} уже открытых клеток во всех материалах? Это действие нельзя отменить.\`
+        );
+        if (!confirmed) return;
+      }
+
       try {
         const nextMap = {
           schemaVersion: PRIVATE_SCHEMA_VERSION, seed,
           overridesByMaterial: Object.fromEntries(MATERIALS.map(m => [m.id, {}]))
         };
+        // Commit the private seed first; keep public discoveries if it fails.
         await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
         await game.settings.set(MODULE_ID, SEED_KEY, seed);
         privateGridCache = nextMap;
         privateGridErrorNotified = false;
+
+        if (resetOpened) {
+          const nextState = buildPublicStateAfterSeedChange(currentState, true);
+          await game.settings.set(MODULE_ID, STATE_KEY, nextState);
+          this.constructor.updateSharedState(nextState);
+          broadcastGridChanged();
+        }
+
         this._edit = false;
         toggle.textContent = "Правка ВЫКЛ";
         this._draw(this.element.querySelector("#forge-grid-canvas"));
-        ui.notifications.info("Скрытая сетка пересоздана. Уже раскрытые клетки сохранены.");
+        ui.notifications.info(resetOpened
+          ? "Новая сетка создана. Все ранее открытые клетки закрыты."
+          : "Новая сетка создана. Ранее открытые клетки сохранены.");
       } catch (error) {
         console.error("[Fantasy Forge] Private grid regeneration failed.", error);
         ui.notifications.error("Не удалось пересоздать скрытую сетку.");
@@ -580,6 +654,25 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (label && view) label.textContent = `${Math.round(view.zoom * 100)}%`;
   }
 
+  _getGridGeometry(width, height) {
+    const cellSize = Math.min(width, height) / GRID_SIZE;
+    const boardSize = cellSize * GRID_SIZE;
+    return {
+      cellSize,
+      boardSize,
+      originX: (width - boardSize) / 2,
+      originY: (height - boardSize) / 2
+    };
+  }
+
+  _gridScreenX(index, geometry, view, dpr) {
+    return Math.round((view.ox + (geometry.originX + index * geometry.cellSize) * view.zoom) * dpr);
+  }
+
+  _gridScreenY(index, geometry, view, dpr) {
+    return Math.round((view.oy + (geometry.originY + index * geometry.cellSize) * view.zoom) * dpr);
+  }
+
   _draw(canvas) {
     if (!canvas?.isConnected) return;
     const context = canvas.getContext("2d");
@@ -587,37 +680,43 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const width = canvas.clientWidth || 700;
     const height = canvas.clientHeight || 650;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
-    context.clearRect(0, 0, width, height);
+    const pixelWidth = Math.max(1, Math.round(width * dpr));
+    const pixelHeight = Math.max(1, Math.round(height * dpr));
+
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, pixelWidth, pixelHeight);
     context.fillStyle = "#20232a";
-    context.fillRect(0, 0, width, height);
+    context.fillRect(0, 0, pixelWidth, pixelHeight);
     context.imageSmoothingEnabled = false;
 
     const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
-    const cellWidth = width / GRID_SIZE;
-    const cellHeight = height / GRID_SIZE;
-    context.save();
-    context.beginPath(); context.rect(0, 0, width, height); context.clip();
-    context.translate(view.ox, view.oy);
-    context.scale(view.zoom, view.zoom);
+    const geometry = this._getGridGeometry(width, height);
 
+    // Every shared cell edge is rounded once in physical pixels. Neighbouring
+    // cells therefore meet exactly: no accumulated fractional-coordinate drift.
     for (const cell of Object.values(opened)) {
+      const left = this._gridScreenX(cell.x, geometry, view, dpr);
+      const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
+      const top = this._gridScreenY(cell.y, geometry, view, dpr);
+      const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
       context.fillStyle = safeColor(cell.color);
-      context.fillRect(cell.x * cellWidth, cell.y * cellHeight,
-        Math.ceil(cellWidth) + 0.25, Math.ceil(cellHeight) + 0.25);
+      context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
     }
 
-    context.strokeStyle = "rgba(255,255,255,.22)";
-    context.lineWidth = Math.max(0.35, 0.55 / view.zoom);
-    context.beginPath();
-    for (let i = 0; i <= GRID_SIZE; i++) {
-      const px = i * cellWidth, py = i * cellHeight;
-      context.moveTo(px, 0); context.lineTo(px, height);
-      context.moveTo(0, py); context.lineTo(width, py);
+    // Crisp grid lines: one physical pixel, drawn after the cell fills.
+    context.fillStyle = "rgba(255,255,255,.24)";
+    const boardLeft = this._gridScreenX(0, geometry, view, dpr);
+    const boardRight = this._gridScreenX(GRID_SIZE, geometry, view, dpr);
+    const boardTop = this._gridScreenY(0, geometry, view, dpr);
+    const boardBottom = this._gridScreenY(GRID_SIZE, geometry, view, dpr);
+    for (let index = 0; index <= GRID_SIZE; index++) {
+      const x = this._gridScreenX(index, geometry, view, dpr);
+      const y = this._gridScreenY(index, geometry, view, dpr);
+      context.fillRect(x, boardTop, 1, Math.max(0, boardBottom - boardTop));
+      context.fillRect(boardLeft, y, Math.max(0, boardRight - boardLeft), 1);
     }
-    context.stroke(); context.restore();
 
     this._bindCanvasPointer(canvas, width, height);
     this._updateZoomLabel();
@@ -657,9 +756,15 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const view = this.constructor.viewState.get(this);
       if (view?.pan) { view.pan = false; return; }
       const rect = canvas.getBoundingClientRect();
-      const x = Math.floor(((event.clientX - rect.left - view.ox) / view.zoom) / width * GRID_SIZE);
-      const y = Math.floor(((event.clientY - rect.top - view.oy) / view.zoom) / height * GRID_SIZE);
-      if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return;
+      const localX = event.clientX - rect.left;
+      const localY = event.clientY - rect.top;
+      const geometry = this._getGridGeometry(width, height);
+      const gridX = (localX - view.ox - geometry.originX * view.zoom) / (view.zoom * geometry.cellSize);
+      const gridY = (localY - view.oy - geometry.originY * view.zoom) / (view.zoom * geometry.cellSize);
+      const x = Math.floor(gridX);
+      const y = Math.floor(gridY);
+      if (gridX < 0 || gridY < 0 || gridX >= GRID_SIZE || gridY >= GRID_SIZE ||
+          x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return;
 
       if (isCurrentAuthority() && this._edit) {
         await this._loadCellIntoEditor(x, y);
@@ -735,7 +840,7 @@ window.FantasyForge = {
   MODULE_ID,
   ForgeGridApp,
   grid: {
-    size: GRID_SIZE, hashIndex, generateCell, normalizePrivateMap,
-    sanitizePublicState, getCellFromPrivateMap, countOpenedCells
+    size: GRID_SIZE, hashIndex, getPatchColorIndex, generateCell, normalizePrivateMap,
+    sanitizePublicState, getCellFromPrivateMap, countOpenedCells, buildPublicStateAfterSeedChange
   }
 };

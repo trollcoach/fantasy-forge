@@ -284,3 +284,37 @@ test("an inactive GM client cannot answer queries as the authority", async () =>
     /текущий активный GM/
   );
 });
+
+
+test("camouflage generator creates broad deterministic color patches", () => {
+  const colors = new Map();
+  for (let y = 0; y < 100; y++) {
+    for (let x = 0; x < 100; x++) {
+      const index = grid.getPatchColorIndex("camo-seed", "iron", x, y);
+      colors.set(index, (colors.get(index) || 0) + 1);
+    }
+  }
+  assert.ok(colors.size >= 3, "the map should use several palette colors");
+  assert.ok([...colors.values()].every(count => count > 100), "colors should occupy broad areas");
+  assert.equal(
+    grid.getPatchColorIndex("camo-seed", "iron", 25, 30),
+    grid.getPatchColorIndex("camo-seed", "iron", 25, 30)
+  );
+});
+
+test("seed change can either keep or reset every material's open cells", () => {
+  const original = grid.sanitizePublicState({
+    revision: 12,
+    openedByMaterial: {
+      iron: { "1,2": { x: 1, y: 2, color: "#00ff00", result: "A", itemType: "sword" } },
+      steel: { "9,8": { x: 9, y: 8, color: "#00ff00", result: "B", itemType: "axe" } }
+    }
+  });
+  const kept = plain(grid.buildPublicStateAfterSeedChange(original, false));
+  assert.equal(grid.countOpenedCells(kept), 2);
+  assert.equal(kept.revision, 12);
+
+  const reset = plain(grid.buildPublicStateAfterSeedChange(original, true));
+  assert.equal(grid.countOpenedCells(reset), 0);
+  assert.equal(reset.revision, 13);
+});

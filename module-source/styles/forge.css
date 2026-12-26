@@ -19,3 +19,27 @@
 #forge-cell-result { min-width:180px; }
 #forge-cell-x,#forge-cell-y { width:65px; }
 .forge-editor-help { margin:0; opacity:.72; font-size:.82em; }
+
+
+/* Square, pixel-aligned 100×100 board */
+.forge-grid-canvas-wrap {
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+#forge-grid-canvas {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  image-rendering: auto;
+}
+.forge-reset-opened-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--color-text-light-primary);
+}
+.forge-reset-opened-option input { margin: 0; }
