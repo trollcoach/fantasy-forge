@@ -1,13 +1,13 @@
 const MODULE_ID = "fantasy-forge";
-const SOCKET = \`module.\${MODULE_ID}\`;
+const SOCKET = `module.${MODULE_ID}`;
 const STATE_KEY = "sharedGridState";
 const SEED_KEY = "gmPrivateGridSeed";
 const MAP_KEY = "gmPrivateGridData";
 const GRID_SIZE = 100;
 const GRID_CELLS = GRID_SIZE * GRID_SIZE;
 const PRIVATE_SCHEMA_VERSION = 2;
-const QUERY_STATE = \`\${MODULE_ID}.getGridState\`;
-const QUERY_REVEAL = \`\${MODULE_ID}.revealCell\`;
+const QUERY_STATE = `${MODULE_ID}.getGridState`;
+const QUERY_REVEAL = `${MODULE_ID}.revealCell`;
 
 const MATERIALS = [
   { id: "iron", label: "Железо", palette: ["#7f858c", "#a7b0b8", "#5f6670", "#c1c6cb"] },
@@ -48,7 +48,7 @@ function makeSeed() {
   } catch (error) {
     console.debug("[Fantasy Forge] Secure random seed unavailable; using fallback.", error);
   }
-  return \`\${Date.now().toString(36)}-\${Math.random().toString(36).slice(2)}\`;
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 function normalizeSeed(value) {
   return typeof value === "string" ? value.trim().slice(0, 128) : "";
@@ -57,7 +57,7 @@ function normalizeSeed(value) {
 // Retains the v0.2.x hash so old seeds generate exactly the same hidden cells.
 function hashIndex(seed, x, y, count) {
   let hash = 2166136261;
-  const input = \`\${seed}:\${x}:\${y}\`;
+  const input = `${seed}:${x}:${y}`;
   for (let i = 0; i < input.length; i++) {
     hash ^= input.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
@@ -68,10 +68,10 @@ function generateCell(seed, materialId, x, y) {
   const material = getMaterial(materialId);
   if (!material || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return null;
-  const colorIndex = hashIndex(\`\${seed}:\${material.id}\`, x, y, material.palette.length);
-  const itemIndex = hashIndex(\`\${seed}:item:\${material.id}\`, x, y, ITEMS.length);
+  const colorIndex = hashIndex(`${seed}:${material.id}`, x, y, material.palette.length);
+  const itemIndex = hashIndex(`${seed}:item:${material.id}`, x, y, ITEMS.length);
   const item = ITEMS[itemIndex];
-  return { x, y, color: material.palette[colorIndex], result: \`\${material.label}: \${item.label}\`, itemType: item.id };
+  return { x, y, color: material.palette[colorIndex], result: `${material.label}: ${item.label}`, itemType: item.id };
 }
 function normalizeCell(cell, materialId, x, y) {
   const material = getMaterial(materialId);
@@ -98,11 +98,11 @@ function normalizePrivateMap(rawMap, seed) {
       const source = rawMap.overridesByMaterial[material.id];
       if (!isPlainObject(source)) continue;
       for (const [key, value] of Object.entries(source)) {
-        const match = /^(\\d{1,3}),(\\d{1,3})$/.exec(key);
+        const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
         if (!match) continue;
         const x = Number(match[1]), y = Number(match[2]);
         const cell = normalizeCell(value, material.id, x, y);
-        if (cell) normalized.overridesByMaterial[material.id][\`\${x},\${y}\`] = cell;
+        if (cell) normalized.overridesByMaterial[material.id][`${x},${y}`] = cell;
       }
     }
     return normalized;
@@ -116,11 +116,11 @@ function normalizePrivateMap(rawMap, seed) {
       if (!isPlainObject(source)) continue;
       for (const [key, value] of Object.entries(source)) {
         if (!isPlainObject(value) || value.manual !== true) continue;
-        const match = /^(\\d{1,3}),(\\d{1,3})$/.exec(key);
+        const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
         if (!match) continue;
         const x = Number(match[1]), y = Number(match[2]);
         const cell = normalizeCell(value, material.id, x, y);
-        if (cell) normalized.overridesByMaterial[material.id][\`\${x},\${y}\`] = cell;
+        if (cell) normalized.overridesByMaterial[material.id][`${x},${y}`] = cell;
       }
     }
   }
@@ -140,11 +140,11 @@ function sanitizePublicState(rawState) {
     let accepted = 0;
     for (const [key, value] of Object.entries(source)) {
       if (accepted >= GRID_CELLS) break;
-      const match = /^(\\d{1,3}),(\\d{1,3})$/.exec(key);
+      const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
       const x = Number(value?.x ?? match?.[1]), y = Number(value?.y ?? match?.[2]);
       const cell = normalizeCell(value, material.id, x, y);
       if (!cell) continue;
-      const canonicalKey = \`\${x},\${y}\`;
+      const canonicalKey = `${x},${y}`;
       if (result.openedByMaterial[material.id][canonicalKey]) continue;
       result.openedByMaterial[material.id][canonicalKey] = cell;
       accepted++;
@@ -155,11 +155,11 @@ function sanitizePublicState(rawState) {
   if (!Object.values(result.openedByMaterial).some(cells => Object.keys(cells).length) &&
       isPlainObject(state.opened)) {
     for (const [key, value] of Object.entries(state.opened)) {
-      const match = /^(\\d{1,3}),(\\d{1,3})$/.exec(key);
+      const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
       const x = Number(value?.x ?? match?.[1]), y = Number(value?.y ?? match?.[2]);
       const materialId = getMaterial(value?.material)?.id ?? "iron";
       const cell = normalizeCell(value, materialId, x, y);
-      if (cell) result.openedByMaterial[materialId][\`\${x},\${y}\`] = cell;
+      if (cell) result.openedByMaterial[materialId][`${x},${y}`] = cell;
     }
   }
   return result;
@@ -171,7 +171,7 @@ function countOpenedCells(state) {
 function getCellFromPrivateMap(privateMap, materialId, x, y) {
   if (!privateMap || !getMaterial(materialId) || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return null;
-  const key = \`\${x},\${y}\`;
+  const key = `${x},${y}`;
   const override = privateMap.overridesByMaterial?.[materialId]?.[key];
   return override ? normalizeCell(override, materialId, x, y) :
     generateCell(privateMap.seed, materialId, x, y);
@@ -225,7 +225,7 @@ async function ensurePrivateGrid() {
 
     // Never invent a replacement hidden grid when public discoveries exist but
     // this active GM client has lost the private seed.
-    if (!mapSeed && !savedSeed && publicHasReveals && !hasLegacyMap && !hasCompactMap) {
+    if (!mapSeed && !savedSeed && publicHasReveals) {
       throw new Error(
         "Приватная карта кузницы не найдена на этом клиенте GM. " +
         "Скрытые клетки не будут пересозданы, чтобы не смешивать старую и новую сетки."
@@ -291,7 +291,7 @@ async function revealCellNow(payload, requester) {
   }
 
   const state = getStoredPublicState();
-  const key = \`\${x},\${y}\`;
+  const key = `${x},${y}`;
   if (state.openedByMaterial[materialId][key]) return state;
 
   const privateMap = await ensurePrivateGrid();
@@ -515,10 +515,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const itemType = this._item || ITEMS[0].id;
         const map = await ensurePrivateGrid();
         const nextMap = foundry.utils.deepClone(map);
-        nextMap.overridesByMaterial[materialId][\`\${x},\${y}\`] = { x, y, color, result, itemType, manual: true };
+        nextMap.overridesByMaterial[materialId][`${x},${y}`] = { x, y, color, result, itemType, manual: true };
 
         const nextState = getStoredPublicState();
-        const key = \`\${x},\${y}\`;
+        const key = `${x},${y}`;
         if (nextState.openedByMaterial[materialId][key]) {
           nextState.openedByMaterial[materialId][key] = { x, y, color, result, itemType };
           nextState.revision += 1;
@@ -568,13 +568,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const item = ITEMS.find(entry => entry.id === (this._item || ITEMS[0].id));
     const summary = this.element.querySelector("#forge-selection-summary");
     const count = this.element.querySelector("#forge-opened-count");
-    if (summary && material && item) summary.textContent = \`Материал: \${material.label} · Предмет: \${item.label}\`;
-    if (count) count.textContent = \`Раскрыто клеток: \${Object.keys(this._opened()).length}\`;
+    if (summary && material && item) summary.textContent = `Материал: ${material.label} · Предмет: ${item.label}`;
+    if (count) count.textContent = `Раскрыто клеток: ${Object.keys(this._opened()).length}`;
   }
   _updateZoomLabel() {
     const label = this.element.querySelector("#forge-zoom-value");
     const view = this.constructor.viewState.get(this);
-    if (label && view) label.textContent = \`\${Math.round(view.zoom * 100)}%\`;
+    if (label && view) label.textContent = `${Math.round(view.zoom * 100)}%`;
   }
 
   _draw(canvas) {
