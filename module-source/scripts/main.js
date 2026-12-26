@@ -1282,7 +1282,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     const updateBrushPalette = () => {
       brushPaletteCache = getMaterialPalette(privateGridCache, materialId());
-      usedColorIndicesCache = { map: null, materialId: null, indices: [] };
+      if (usedColorIndicesCache.map !== privateGridCache || usedColorIndicesCache.materialId !== materialId()) {
+        usedColorIndicesCache = { map: null, materialId: null, indices: [] };
+      }
       const used = getUsedBrushColorIndices();
       if (used.length && !used.includes(selectedBrushColorIndex)) selectedBrushColorIndex = used[0];
       updateBrushColorPreview();
@@ -2026,6 +2028,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       await game.settings.set(MODULE_ID, MAP_KEY, stroke.map);
       privateGridCache = stroke.map;
       this._gmGridCache = null;
+      this._refreshBrushPalette?.();
 
       // Synchronize only cells players had already discovered; hidden edits stay GM-private.
       const state = getStoredPublicState();
