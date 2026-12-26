@@ -22,6 +22,7 @@ jobs:
           VERSION=$(node -p "require('./module-source/module.json').version")
           ID=$(node -p "require('./module-source/module.json').id")
           test "$ID" = "fantasy-forge"
+          node --check module-source/scripts/main.js
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Module $ID version $VERSION"
 
