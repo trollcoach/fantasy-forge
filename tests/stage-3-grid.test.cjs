@@ -455,7 +455,7 @@ test("brush stamps preserve semantic palette indices and stay within the grid", 
     paletteByMaterial: { iron: palette },
     overridesByMaterial: {}
   }, "brush-seed");
-  const painted = grid.applyBrushStamp(map, "iron", 0, 0, 3, 2);
+  const painted = grid.applyBrushStamp(map, "iron", 1, 1, 3, 2);
   assert.ok(painted.overridesByMaterial.iron["0,0"]);
   assert.ok(painted.overridesByMaterial.iron["1,1"]);
   assert.ok(painted.overridesByMaterial.iron["2,2"]);

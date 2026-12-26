@@ -196,6 +196,7 @@ function renderPatternPreview(canvas, seed, materialId, rawSettings, rawPalette)
   if (!canvas || !getMaterial(materialId)) return null;
   const settings = normalizeGenerationSettings(rawSettings);
   const material = getMaterial(materialId);
+  const palette = normalizeMaterialPalette(materialId, rawPalette);
   const cssSize = Math.max(180, Math.min(360, canvas.clientWidth || 300));
   const dpr = Math.max(1, window.devicePixelRatio || 1);
   const pixelSize = Math.round(cssSize * dpr);
@@ -216,7 +217,7 @@ function renderPatternPreview(canvas, seed, materialId, rawSettings, rawPalette)
     for (let x = 0; x < GRID_SIZE; x++) {
       const left = Math.round(x * pixelSize / GRID_SIZE);
       const right = Math.round((x + 1) * pixelSize / GRID_SIZE);
-      context.fillStyle = normalizeMaterialPalette(materialId, rawPalette)[resolveColor(x, y)];
+      context.fillStyle = palette[resolveColor(x, y)];
       context.fillRect(left, top, right - left, bottom - top);
     }
   }
@@ -404,6 +405,7 @@ function applyBrushStamp(privateMap, materialId, centerX, centerY, brushSize, co
   if (!privateMap || !material || !Number.isInteger(centerX) || !Number.isInteger(centerY)) return privateMap;
   const size = clampNumber(brushSize, 1, 1, 15, 1);
   const palette = getMaterialPalette(privateMap, materialId);
+  const resolver = createPatchColorResolver(privateMap.seed, materialId, { ...privateMap.generation, palette });
   const selectedIndex = Math.round(clampNumber(colorIndex, 0, 0, palette.length - 1, 1));
   const nextMap = {
     ...privateMap,
@@ -418,7 +420,7 @@ function applyBrushStamp(privateMap, materialId, centerX, centerY, brushSize, co
       const x = centerX + start + dx;
       const y = centerY + start + dy;
       if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) continue;
-      const previous = getCellFromPrivateMap(privateMap, materialId, x, y);
+      const previous = getCellFromPrivateMap(privateMap, materialId, x, y, resolver);
       if (!previous) continue;
       const key = x + "," + y;
       nextMap.overridesByMaterial[materialId][key] = {
@@ -717,7 +719,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       materialSelect.onchange = () => {
         this._material = materialSelect.value;
         this._draw(canvas); this._updateLabels();
-        this._refreshBrushPalette?.();
+        this._refreshMaterialPalette?.();
         this._scheduleGenerationPreview?.();
       };
     }
@@ -824,6 +826,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       brushColorSelect.value = String(Math.min(oldValue, palette.length - 1));
     };
     this._refreshBrushPalette = updateBrushPalette;
+    this._refreshMaterialPalette = () => { updatePaletteInputs(); updateBrushPalette(); };
 
     const renderPreview = () => {
       if (this._previewTimer) window.clearTimeout(this._previewTimer);
@@ -1009,6 +1012,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._previewTimer = null;
     this._scheduleGenerationPreview = null;
     this._refreshBrushPalette = null;
+    this._refreshMaterialPalette = null;
     this._brushStroke = null;
     this._gmGridCache = null;
     return super._onClose(options);
@@ -1202,6 +1206,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       changed: new Set(),
       last: null
     };
+    if (this._gmGridCache && this._gmGridCache.materialId === this._brushStroke.materialId) {
+      this._gmGridCache.map = this._brushStroke.map;
+    }
     this._paintBrushSegment(x, y);
   }
 
@@ -1210,18 +1217,26 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!stroke) return;
     const size = clampNumber(stroke.brushSize, 1, 1, 15, 1);
     const paintAt = (centerX, centerY) => {
+      const previousMap = stroke.map;
       stroke.map = applyBrushStamp(
         stroke.map, stroke.materialId, centerX, centerY, size, stroke.colorIndex
       );
       const start = -Math.floor((size - 1) / 2);
+      const cache = this._gmGridCache;
       for (let dy = 0; dy < size; dy++) {
         for (let dx = 0; dx < size; dx++) {
           const cx = centerX + start + dx, cy = centerY + start + dy;
           if (cx >= 0 && cy >= 0 && cx < GRID_SIZE && cy < GRID_SIZE) {
-            stroke.changed.add(cx + "," + cy);
+            const key = cx + "," + cy;
+            stroke.changed.add(key);
+            if (cache && cache.map === previousMap && cache.materialId === stroke.materialId) {
+              const cell = getCellFromPrivateMap(stroke.map, stroke.materialId, cx, cy);
+              if (cell) cache.cells[key] = cell;
+            }
           }
         }
       }
+      if (cache && cache.map === previousMap) cache.map = stroke.map;
     };
 
     if (!stroke.last) {
@@ -1237,7 +1252,6 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     }
     stroke.last = { x, y };
-    this._gmGridCache = null;
     this._draw(this.element.querySelector("#forge-grid-canvas"));
   }
 
