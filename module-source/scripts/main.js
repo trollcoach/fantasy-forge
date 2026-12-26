@@ -272,7 +272,7 @@ function generateCell(seed, materialId, x, y, generationSettings = GENERATION_DE
   const material = getMaterial(materialId);
   if (!material || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) return null;
-  const palette = normalizeMaterialPalette(materialId, generationSettings?.palette);
+  const palette = normalizeMaterialPalette(materialId, generationSettings?.palette, generationSettings?.colorCount);
   const colorIndex = colorResolver
     ? colorResolver(x, y)
     : getPatchColorIndex(seed, material.id, x, y, generationSettings);
@@ -334,7 +334,7 @@ function normalizePrivateMap(rawMap, seed) {
     let accepted = 0;
     for (const [key, value] of Object.entries(source)) {
       if (accepted >= GRID_CELLS) break;
-      const match = /^(\\d{1,3}),(\\d{1,3})$/.exec(key);
+      const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
       if (!match) continue;
       const x = Number(match[1]), y = Number(match[2]);
       if (x >= GRID_SIZE || y >= GRID_SIZE) continue;
@@ -441,7 +441,7 @@ function normalizePatternLibrary(rawLibrary) {
       let accepted = 0;
       for (const [key, value] of Object.entries(raw.overrides)) {
         if (accepted >= GRID_CELLS) break;
-        const match = /^(\\d{1,3}),(\\d{1,3})$/.exec(key);
+        const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
         if (!match) continue;
         const x = Number(match[1]), y = Number(match[2]);
         if (x >= GRID_SIZE || y >= GRID_SIZE) continue;
@@ -913,7 +913,6 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._material = materialSelect.value;
         this._draw(canvas); this._updateLabels();
         this._refreshMaterialPalette?.();
-        this._scheduleGenerationPreview?.();
       };
     }
     if (itemSelect) {
@@ -1254,7 +1253,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           let changedPublicColors = false;
           const previousPalette = getMaterialPalette(oldMap, targetMaterialId);
           for (const [key, oldCell] of Object.entries(openedCells)) {
-            const match = /^(\\d+),(\\d+)$/.exec(key);
+            const match = /^(\d+),(\d+)$/.exec(key);
             if (!match) continue;
             const oldIndex = Number.isInteger(oldCell.colorIndex)
               ? oldCell.colorIndex : previousPalette.indexOf(oldCell.color);
@@ -1670,7 +1669,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       let publicChanged = false;
       for (const key of stroke.changed) {
         if (!opened[key]) continue;
-        const match = /^(\\d+),(\\d+)$/.exec(key);
+        const match = /^(\d+),(\d+)$/.exec(key);
         if (!match) continue;
         const cell = getCellFromPrivateMap(
           stroke.map, stroke.materialId, Number(match[1]), Number(match[2])
