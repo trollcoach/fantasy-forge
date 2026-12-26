@@ -555,3 +555,37 @@ test("simultaneous duplicate reveals for the same cell emit only one public upda
   assert.equal(first.revision, 1);
   assert.equal(second.revision, 1);
 });
+
+
+test("GM private full-grid view ignores ordinary public-reveal clicks", () => {
+  const hiddenCellState = grid.sanitizePublicState({ revision: 0, openedByMaterial: {} });
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: true, privateGridVisible: true, brushMode: false,
+    publicState: hiddenCellState, materialId: "iron", x: 4, y: 5
+  }), true);
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: true, privateGridVisible: false, brushMode: true,
+    publicState: hiddenCellState, materialId: "iron", x: 4, y: 5
+  }), true);
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: false, privateGridVisible: false, brushMode: false,
+    publicState: hiddenCellState, materialId: "iron", x: 4, y: 5
+  }), false);
+});
+
+test("players and GM do not send a request for a cell already in public state", () => {
+  const publicState = grid.sanitizePublicState({
+    revision: 1,
+    openedByMaterial: {
+      iron: { "4,5": { x: 4, y: 5, color: "#ffffff", result: "Found", itemType: "sword" } }
+    }
+  });
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: false, privateGridVisible: false, brushMode: false,
+    publicState, materialId: "iron", x: 4, y: 5
+  }), true);
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: true, privateGridVisible: false, brushMode: false,
+    publicState, materialId: "iron", x: 4, y: 5
+  }), true);
+});

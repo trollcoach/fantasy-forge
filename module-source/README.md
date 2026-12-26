@@ -43,3 +43,10 @@ The GM tools are collapsed behind a button and expand in normal document flow, n
 Palettes are persisted in the GM-private map. Cells carry stable palette color indices so future gameplay rules can bind an index to an item type or attribute independently of its displayed hex color.
 
 The GM can privately display the complete generated grid and paint it with a square brush from 1 to 15 cells, selecting only existing color indices from the active material palette. Brush strokes are stored as sparse private overrides in a single settings write. Only cells already revealed to players are synchronized publicly; unrevealed edits remain private.
+
+
+## GM reveal idempotency fix (v0.2.11)
+
+When the active GM has enabled the private full-grid view, ordinary clicks no longer request public reveals. The GM already sees every cell in this mode; the separate brush mode remains the only click action that edits the map. To reveal cells to players, close the private full-grid view and click normally.
+
+The client also skips requests for cells already in the shared public state. The active GM server remains authoritative and serializes reveal requests; repeated or concurrent requests for the same material/cell return the current state without incrementing revision or broadcasting another update. Reveal debug messages now include the coordinates, material, requester and revision as readable text.
