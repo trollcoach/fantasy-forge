@@ -2868,6 +2868,19 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._updateZoomLabel();
   }
 
+  _activateGMProgressView() {
+    if (!isCurrentAuthority()) return;
+    if (this._viewUserId !== game.user.id) {
+      this._viewUserId = game.user.id;
+      this.constructor.gmViewUserId = game.user.id;
+      const select = this.element?.querySelector("#forge-gm-view-user");
+      if (select) select.value = game.user.id;
+      if (privateGridCache) {
+        this.constructor.updateSharedState(getStoredPublicState(game.user.id, privateGridCache));
+      }
+    }
+  }
+
   _bindCanvasPointer(canvas, width, height) {
     canvas.oncontextmenu = async event => {
       if (!isCurrentAuthority() || event.button !== 2) return;
@@ -2875,15 +2888,17 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const cell = this._eventToGridCell(event, canvas, width, height, view);
       if (!cell) return;
       event.preventDefault();
+      this._activateGMProgressView();
       const payload = {
         x: cell.x, y: cell.y,
         material: this._material || MATERIALS[0].id,
         action: "close",
-        userId: this._viewUserId || game.user.id
+        scope: this._gmProgressScope === "all" ? "all" : "gm"
       };
       try {
         const state = await enqueueProgressCellChange(payload, game.user);
         this.constructor.updateSharedState(state);
+        this._draw(canvas);
         this._updateLabels();
       } catch (error) {
         console.error("[Fantasy Forge] GM cell close failed.", error);
@@ -2940,9 +2955,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
             ? (this._gmGridCache?.cells ?? {})
             : this._opened();
           const revealed = cells[cell.x + "," + cell.y];
-          canvas.title = revealed
-            ? (revealed.colorName || "Цвет") + " · " + revealed.color + " · (" + cell.x + ", " + cell.y + ")"
-            : "Скрытая клетка · (" + cell.x + ", " + cell.y + ")";
+          const playerCount = isCurrentAuthority() && this._showPlayersOverlay
+            ? (this._playerProgressOverlayCounts?.[cell.x + "," + cell.y] ?? 0)
+            : 0;
+          canvas.title = (revealed
+            ? (revealed.colorName || "Цвет") + " · " + revealed.color
+            : "Скрытая клетка") +
+            (playerCount ? " · открыто у " + playerCount + " игроков" : "") +
+            " · (" + cell.x + ", " + cell.y + ")";
         }
         return;
       }
@@ -2981,11 +3001,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (view?.pan) { view.pan = false; return; }
       const cell = this._eventToGridCell(event, canvas, width, height, view);
       if (!cell) return;
+      if (isCurrentAuthority()) this._activateGMProgressView();
       const payload = {
         x: cell.x, y: cell.y,
         material: this._material || MATERIALS[0].id
       };
-      if (isCurrentAuthority()) payload.userId = this._viewUserId || game.user.id;
+      if (isCurrentAuthority()) payload.scope = this._gmProgressScope === "all" ? "all" : "gm";
       if (shouldIgnoreRevealClick({
         isActiveGM: isCurrentAuthority(),
         privateGridVisible: this._gmRevealAll,
@@ -3001,12 +3022,18 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           await ensurePrivateGrid();
           const state = await enqueueReveal(payload, game.user);
           this.constructor.updateSharedState(state);
+          const openedCell = state?.openedByMaterial?.[payload.material]?.[cell.x + "," + cell.y];
+          if (openedCell) this._drawCells([openedCell]);
+          else this._draw(canvas);
           this._updateLabels();
         } else {
-          const gm = game.users?.activeGM;
+          const gm = getActiveGM();
           if (!gm?.active) throw new Error("Нет активного GM.");
           const state = await gm.query(QUERY_REVEAL, payload, { timeout: 15000 });
           this.constructor.updateSharedState(state);
+          const openedCell = state?.openedByMaterial?.[payload.material]?.[cell.x + "," + cell.y];
+          if (openedCell) this._drawCells([openedCell]);
+          else this._draw(canvas);
           this._updateLabels();
         }
       } catch (error) {
@@ -3030,10 +3057,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   _beginProgressStroke(x, y) {
     if (!isCurrentAuthority() || !this._progressBrushEnabled || this._gmRevealAll) return;
+    this._activateGMProgressView();
     const materialId = this._material || MATERIALS[0].id;
-    const userId = normalizeUserId(this._viewUserId) || game.user.id;
+    const scope = this._gmProgressScope === "all" ? "all" : "gm";
     this._progressStroke = {
-      userId,
+      scope,
       materialId,
       action: this._progressBrushAction === "close" ? "close" : "open",
       brushSize: Number(this.element.querySelector("#forge-brush-size")?.value || 1),
@@ -3096,11 +3124,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!stroke.indices.size) return;
     try {
       const state = await enqueueProgressOperation(() =>
-        saveUserProgressCells(stroke.userId, stroke.materialId, [...stroke.indices], stroke.action)
+        saveUserProgressCells(stroke.materialId, [...stroke.indices], stroke.action, stroke.scope)
       );
-      if (stroke.userId === (this._viewUserId || game.user.id)) {
-        this.constructor.updateSharedState(state);
-      }
+      this.constructor.updateSharedState(state);
       this._draw(this.element.querySelector("#forge-grid-canvas"));
       this._updateLabels();
     } catch (error) {
