@@ -438,3 +438,22 @@
     min-width: 145px;
   }
 }
+
+
+/* Installed module version badge */
+.forge-module-version {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--color-border-light-2);
+  border-radius: 999px;
+  background: rgba(68, 160, 110, .14);
+  color: var(--color-text-light-primary);
+  font-size: .76em;
+  font-weight: 750;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+}
