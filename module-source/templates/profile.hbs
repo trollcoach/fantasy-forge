@@ -1,6 +1,6 @@
 <section class="ff-profile-root">
   <header class="ff-profile-header">
-    <div class="ff-profile-avatar">{{userName.[0]}}</div>
+    <div class="ff-profile-avatar">{{userInitial}}</div>
     <div class="ff-profile-heading">
       <h2>{{userName}}</h2>
       <span>Профиль кузнеца · Fantasy Forge</span>
@@ -20,7 +20,7 @@
       </label>
       <label>Назначенный инструмент
         <select id="forge-profile-tool" {{#unless isGM}}disabled{{/unless}}>
-          {{#each tools}}<option value="{{id}}" {{#if (eq id ../toolId)}}selected{{/if}}>{{name}}</option>{{/each}}
+          {{#each tools}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}
         </select>
       </label>
       {{#if isGM}}<button id="forge-profile-save" class="ff-primary-button" type="button">Сохранить профиль</button>{{else}}<p class="ff-help">Мастерство и инструмент назначаются мастером мира.</p>{{/if}}
@@ -57,7 +57,7 @@
       {{#each recentEvents}}
         <div class="ff-profile-history-row">
           <div><strong>{{itemLabel}} · {{materialLabel}}</strong><span>{{dateLabel}} · {{toolId}} · {{qualityLabel}}</span></div>
-          <div class="ff-profile-history-result {{#if (eq outcome "success")}}is-success{{else}}is-failure{{/if}}">{{outcomeLabel}}</div>
+          <div class="ff-profile-history-result {{#if isSuccess}}is-success{{else}}is-failure{{/if}}">{{outcomeLabel}}</div>
         </div>
       {{else}}
         <p class="ff-help">Статистика пока пуста. Когда игровая система ковки будет вызывать API регистрации события, записи появятся здесь автоматически.</p>
