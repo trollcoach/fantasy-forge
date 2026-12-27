@@ -1965,6 +1965,21 @@ test("crafting event aggregation counts outcome, material, item, quality, durati
   }), /корректные материал и изделие/);
 });
 
+test("craft event IDs are idempotent and invalid outcomes are rejected", () => {
+  const first = grid.buildForgeCraftingEvent(null, "player-1", {
+    id: "stable-event-1", materialId: "iron", itemType: "sword", outcome: "success"
+  }, "2026-12-27T15:00:00.000Z");
+  const duplicate = grid.buildForgeCraftingEvent(first.data, "player-1", {
+    id: "stable-event-1", materialId: "iron", itemType: "sword", outcome: "success"
+  }, "2026-12-27T15:01:00.000Z");
+  assert.equal(first.duplicate, false);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.data.profiles["player-1"].stats.totalCrafts, 1);
+  assert.throws(() => grid.buildForgeCraftingEvent(first.data, "player-1", {
+    id: "stable-event-2", materialId: "iron", itemType: "sword", outcome: "maybe"
+  }), /success или failure/);
+});
+
 test("craft event query trusts Foundry sender identity and persists a player's aggregate in world settings", async () => {
   const runtime = createRuntimeHarness();
   await runtime.start();
