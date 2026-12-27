@@ -219,8 +219,8 @@
 }
 
 
-.fantasy-forge /* Dynamic GM color palette and named pattern library */
-.forge-palette-swatches{
+/* Dynamic GM color palette and named pattern library */
+.fantasy-forge .forge-palette-swatches{
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: 6px 9px;
@@ -289,8 +289,8 @@
 }
 
 
-.fantasy-forge /* Virtualized-by-page color palette: only 64 color inputs are mounted at once. */
-.forge-palette-pagination{
+/* Virtualized-by-page color palette: only 64 color inputs are mounted at once. */
+.fantasy-forge .forge-palette-pagination{
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
@@ -405,8 +405,8 @@
 }
 
 
-.fantasy-forge /* v0.2.17: GM player-progress scope, .fantasy-forge schematic overlay and one-click diagnostics */
-.forge-grid-title{
+/* v0.2.17: GM player-progress scope, schematic overlay and one-click diagnostics */
+.fantasy-forge .forge-grid-title{
   align-items: center;
   flex-wrap: wrap;
 }
@@ -435,8 +435,8 @@
 }
 
 
-.fantasy-forge /* Installed module version badge */
-.forge-module-version{
+/* Installed module version badge */
+.fantasy-forge .forge-module-version{
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -454,8 +454,8 @@
 }
 
 
-.fantasy-forge /* v0.2.20: selected-profile actions, .fantasy-forge material copy and client diagnostics */
-.forge-gm-progress-view #forge-gm-open-scope{
+/* v0.2.20: selected-profile actions, material copy and client diagnostics */
+.fantasy-forge .forge-gm-progress-view #forge-gm-open-scope{
   min-width: 220px;
 }
 .fantasy-forge .forge-progress-copy{
