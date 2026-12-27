@@ -1850,7 +1850,7 @@ Hooks.once("init", () => {
     type: Array, default: []
   });
   game.settings.register(MODULE_ID, CRAFTING_DATA_KEY, {
-    name: "Профили кузнецов и инструменты", scope: "world", config: false, restricted: true,
+    name: "Профили кузнецов и инструменты", scope: "world", config: false,
     type: Object, default: { schemaVersion: 1, tools: [], profiles: {} }
   });
   game.settings.register(MODULE_ID, MAP_KEY, {
