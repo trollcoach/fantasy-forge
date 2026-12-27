@@ -1152,3 +1152,103 @@ test("live progress updates redraw changed cells immediately and use full redraw
   assert.equal(labelUpdates, 2);
 });
 
+
+
+test("GM-only progress scope updates every GM profile but never a player profile", () => {
+  const base = grid.normalizePrivateMap({ seed: "gm-scope-seed" }, "gm-scope-seed");
+  const result = grid.setProgressForUsers(base, ["gm-1", "gm-2"], "iron", [12, 13], "open");
+  assert.equal(result.changed, true);
+  assert.deepEqual(plain(result.map.progressByUser["gm-1"].iron), [12, 13]);
+  assert.deepEqual(plain(result.map.progressByUser["gm-2"].iron), [12, 13]);
+  assert.equal(result.map.progressByUser["player-1"], undefined);
+  assert.equal(grid.countAllProgressCells(result.map, "iron"), 4);
+});
+
+test("GM plus players scope updates every existing profile in one progress revision", () => {
+  const base = grid.normalizePrivateMap({ seed: "all-scope-seed" }, "all-scope-seed");
+  const profiles = ["gm-1", "gm-2", "player-1", "player-2"];
+  const result = grid.setProgressForUsers(base, profiles, "steel", [201, 202, 203], "open");
+  assert.equal(result.changed, true);
+  assert.equal(result.map.progressRevision, base.progressRevision + 1);
+  for (const id of profiles) {
+    assert.deepEqual(plain(result.map.progressByUser[id].steel), [201, 202, 203]);
+  }
+  assert.equal(grid.countAllProgressCells(result.map, "steel"), 12);
+});
+
+test("GM scope close removes the same cells from all selected GM or world profiles", () => {
+  const base = grid.normalizePrivateMap({ seed: "scope-close-seed" }, "scope-close-seed");
+  const all = grid.setProgressForUsers(base, ["gm-1", "gm-2", "player-1"], "iron", [11, 12, 13], "open").map;
+  const closed = grid.setProgressForUsers(all, ["gm-1", "gm-2"], "iron", [12], "close");
+  assert.deepEqual(plain(closed.map.progressByUser["gm-1"].iron), [11, 13]);
+  assert.deepEqual(plain(closed.map.progressByUser["gm-2"].iron), [11, 13]);
+  assert.deepEqual(plain(closed.map.progressByUser["player-1"].iron), [11, 12, 13]);
+});
+
+test("schematic player overlay counts the union of player cells and excludes GM profiles", () => {
+  const base = grid.normalizePrivateMap({ seed: "player-overlay-seed" }, "player-overlay-seed");
+  const one = grid.setUserProgressCells(base, "gm-1", "iron", [1, 2], "open").map;
+  const two = grid.setUserProgressCells(one, "player-1", "iron", [1, 2], "open").map;
+  const three = grid.setUserProgressCells(two, "player-2", "iron", [2, 3], "open").map;
+  const counts = plain(grid.buildPlayersProgressOverlay(three, "iron", [
+    { id: "gm-1", isGM: true },
+    { id: "player-1", isGM: false },
+    { id: "player-2", isGM: false }
+  ]));
+  assert.deepEqual(counts, { "1,0": 1, "2,0": 2, "3,0": 1 });
+  assert.equal(Object.keys(counts).length, 3);
+});
+
+test("overlay refresh runs when another player's profile changes while GM views a different profile", () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  const base = grid.normalizePrivateMap({ seed: "gm-overlay-refresh" }, "gm-overlay-refresh");
+  App.gmViewUserId = "gm-1";
+  App.sharedState = grid.buildUserProgressView(base, "gm-1");
+  let overlayRefreshes = 0;
+  const app = Object.create(App.prototype);
+  app._showPlayersOverlay = true;
+  app._refreshPlayerProgressOverlay = () => { overlayRefreshes++; };
+  app.element = { querySelector: () => null };
+  runtime.ui.windows.forge = app;
+
+  const playerMap = grid.setUserProgressCells(base, "player-1", "iron", [88], "open").map;
+  const playerView = grid.buildUserProgressView(playerMap, "player-1");
+  const redrawCount = App.updateSharedState(playerView);
+  assert.equal(redrawCount, 0);
+  assert.equal(overlayRefreshes, 1);
+  assert.equal(App.sharedState.userId, "gm-1");
+});
+
+test("diagnostics serialization redacts seeds, tokens, private progress and nested secrets", () => {
+  const sanitized = plain(grid.diagnostics.serializeDiagnosticValue({
+    seed: "sensitive-seed",
+    token: "secret-token",
+    progressByUser: { player: { iron: [1, 2] } },
+    nested: { password: "pass", visible: "safe" },
+    visible: "kept"
+  }));
+  assert.equal(sanitized.seed, "[REDACTED]");
+  assert.equal(sanitized.token, "[REDACTED]");
+  assert.equal(sanitized.progressByUser, "[REDACTED]");
+  assert.equal(sanitized.nested.password, "[REDACTED]");
+  assert.equal(sanitized.nested.visible, "safe");
+  assert.equal(sanitized.visible, "kept");
+  assert.match(grid.diagnostics.redactDiagnosticString("seed=abc123"), /seed=\[REDACTED\]/);
+});
+
+test("generator commits current settings even when its visual preview signature is stale", () => {
+  assert.match(source, /const previewWasCurrent = signature === this\._generationPreviewSignature/);
+  assert.doesNotMatch(source, /Предпросмотр обновлён\. Проверь рисунок и нажми генерацию ещё раз/);
+  assert.match(source, /grid_generation_started/);
+  assert.match(source, /grid_generation_completed/);
+});
+
+test("one-click diagnostic download is wired for player and GM application renders", () => {
+  assert.match(source, /id="forge-diagnostics-export-btn"/);
+  assert.match(source, /diagnosticsExportButton\.onclick = \(\) => downloadDiagnosticsBundle\(this\)/);
+  assert.match(source, /window\.addEventListener\("unhandledrejection"/);
+  assert.match(source, /window\.addEventListener\("error"/);
+  assert.match(source, /console\.warn|console\[level\]/);
+});
+
