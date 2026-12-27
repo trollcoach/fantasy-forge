@@ -586,6 +586,27 @@ test("simultaneous duplicate reveals for the same cell emit only one public upda
   assert.equal(second.revision, 1);
 });
 
+test("two players opening the same cell concurrently each receive the same result in their own profile", async () => {
+  const runtime = createRuntimeHarness();
+  runtime.addUser({ id: "player-2", active: true, isGM: false, isBanned: false });
+  await runtime.start();
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+
+  const [first, second] = await Promise.all([
+    reveal({ x: 31, y: 32, material: "steel" }, { sender: { id: "player-1" } }),
+    reveal({ x: 31, y: 32, material: "steel" }, { sender: { id: "player-2" } })
+  ]);
+
+  const privateMap = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
+  assert.deepEqual(privateMap.progressByUser["player-1"].steel, [3231]);
+  assert.deepEqual(privateMap.progressByUser["player-2"].steel, [3231]);
+  assert.equal(privateMap.progressRevision, 2);
+  assert.equal(runtime.socketEvents.length, 2);
+  assert.equal(first.openedByMaterial.steel["31,32"].result, second.openedByMaterial.steel["31,32"].result);
+  assert.equal(first.userId, "player-1");
+  assert.equal(second.userId, "player-2");
+});
+
 
 test("GM private full-grid view ignores ordinary public-reveal clicks", () => {
   const hiddenCellState = grid.sanitizePublicState({ revision: 0, openedByMaterial: {} });
@@ -1324,7 +1345,7 @@ test("visible version badge is populated from the installed module manifest vers
   assert.match(template, /id="forge-module-version"[^>]*>v\{\{moduleVersion\}\}<\/span>/);
   assert.match(source, /moduleVersion: game\.modules\?\.get\?\.\(MODULE_ID\)\?\.version/);
   assert.match(source, /moduleVersion:/);
-  assert.equal(manifest.version, "0.2.20");
+  assert.equal(manifest.version, "0.2.21");
 });
 
 
@@ -1368,6 +1389,53 @@ test("copying all materials still replaces the complete target profile", () => {
 
   assert.deepEqual(plain(copied.map.progressByUser.target), { iron: [1], steel: [2] });
   assert.deepEqual(plain(copied.copiedMaterials), ["iron", "steel", "silver", "mithril"]);
+}); 
+
+test("additive transfer unions one material and preserves the recipient's other discoveries", () => {
+  const base = grid.normalizePrivateMap({ seed: "learning-one-material" }, "learning-one-material");
+  const sourceIron = grid.setUserProgressCells(base, "source", "iron", [1, 4, 8], "open").map;
+  const sourceSteel = grid.setUserProgressCells(sourceIron, "source", "steel", [12], "open").map;
+  const targetIron = grid.setUserProgressCells(sourceSteel, "target", "iron", [4, 9], "open").map;
+  const targetSteel = grid.setUserProgressCells(targetIron, "target", "steel", [15], "open").map;
+  const copied = grid.copyUserProgress(targetSteel, "source", "target", "iron", "add");
+
+  assert.equal(copied.changed, true);
+  assert.equal(copied.mode, "add");
+  assert.equal(copied.addedCells, 2);
+  assert.deepEqual(plain(copied.map.progressByUser.target), { iron: [1, 4, 8, 9], steel: [15] });
+  assert.deepEqual(plain(copied.map.progressByUser.source), { iron: [1, 4, 8], steel: [12] });
+});
+
+test("additive transfer across all materials keeps recipient-only grids and adds source discoveries", () => {
+  const base = grid.normalizePrivateMap({ seed: "learning-all-materials" }, "learning-all-materials");
+  const sourceIron = grid.setUserProgressCells(base, "source", "iron", [1, 2], "open").map;
+  const sourceSteel = grid.setUserProgressCells(sourceIron, "source", "steel", [3], "open").map;
+  const targetIron = grid.setUserProgressCells(sourceSteel, "target", "iron", [2, 4], "open").map;
+  const targetSilver = grid.setUserProgressCells(targetIron, "target", "silver", [8], "open").map;
+  const targetMithril = grid.setUserProgressCells(targetSilver, "target", "mithril", [9], "open").map;
+  const copied = grid.copyUserProgress(targetMithril, "source", "target", null, "add");
+
+  assert.equal(copied.addedCells, 2);
+  assert.deepEqual(plain(copied.map.progressByUser.target), {
+    iron: [1, 2, 4], steel: [3], silver: [8], mithril: [9]
+  });
+});
+
+test("repeating additive transfer is idempotent and an empty source never removes target progress", () => {
+  const base = grid.normalizePrivateMap({ seed: "learning-idempotent" }, "learning-idempotent");
+  const source = grid.setUserProgressCells(base, "source", "steel", [10, 11], "open").map;
+  const target = grid.setUserProgressCells(source, "target", "iron", [1], "open").map;
+  const first = grid.copyUserProgress(target, "source", "target", null, "add");
+  const revision = first.map.progressRevision;
+  const repeated = grid.copyUserProgress(first.map, "source", "target", null, "add");
+  const emptySource = grid.copyUserProgress(repeated.map, "empty-source", "target", "iron", "add");
+
+  assert.equal(first.addedCells, 2);
+  assert.equal(repeated.changed, false);
+  assert.equal(repeated.addedCells, 0);
+  assert.equal(repeated.map.progressRevision, revision);
+  assert.equal(emptySource.changed, false);
+  assert.deepEqual(plain(emptySource.map.progressByUser.target), { iron: [1], steel: [10, 11] });
 });
 
 test("player overlay hover details identify exact players for each cell", () => {
@@ -1386,6 +1454,18 @@ test("player overlay hover details identify exact players for each cell", () => 
     "3,3": ["Борис"]
   });
   assert.equal(JSON.stringify(details).includes("Game Master"), false);
+});
+
+test("material selector redraws immediately without referencing GM-editor local variables", () => {
+  const start = source.indexOf("materialSelect.onchange = () => {");
+  assert.notEqual(start, -1);
+  const end = source.indexOf("\n      };", start);
+  assert.notEqual(end, -1);
+  const handler = source.slice(start, end);
+  assert.doesNotMatch(handler, /\bprogressCopyMaterial\b/);
+  assert.match(handler, /querySelector\("#forge-progress-copy-material"\)/);
+  assert.match(handler, /this\._draw\(canvas\)/);
+  assert.match(handler, /material_selection_redrawn/);
 });
 
 test("GM progress actions use the currently viewed profile without switching to GM", () => {
@@ -1410,7 +1490,10 @@ test("copy UI selects any profile and one material or all materials", () => {
   assert.match(template, /id="forge-progress-copy-to"[\s\S]*?progressUsers/);
   assert.match(template, /id="forge-progress-copy-material"/);
   assert.match(template, /<option value="all">Все материалы<\/option>/);
-  assert.match(source, /copyUserProgressAndSave\(sourceId, targetId, materialId\)/);
+  assert.match(source, /copyUserProgressAndSave\(sourceId, targetId, materialId, mode\)/);
+  assert.match(template, /id="forge-progress-copy-mode"/);
+  assert.match(template, /<option value="add">Добавить прогресс \(обучение\)<\/option>/);
+  assert.match(template, /<option value="replace">Заменить прогресс<\/option>/);
 });
 
 test("GM diagnostics query is restricted to GM requesters", async () => {
@@ -1461,12 +1544,53 @@ test("one GM diagnostics export collects active clients and marks offline profil
   assert.equal(saved.clients.length, 3);
 });
 
-test("diagnostics export uses Foundry's native file saver with a browser fallback", () => {
+test("diagnostics export uses Foundry's native file saver and composes console wrappers safely", () => {
   assert.match(source, /foundry\?\.utils\?\.saveDataToFile/);
   assert.match(source, /saveDiagnosticsPayload/);
   assert.match(source, /diagnosticsExportInProgress/);
   assert.match(source, /QUERY_DIAGNOSTICS/);
+  assert.match(source, /grid_sync_request_started/);
+  assert.match(source, /grid_sync_request_completed/);
+  assert.match(source, /grid_invalidation_received/);
+  assert.match(source, /reveal_request_failed/);
+  assert.match(source, /DIAGNOSTICS_CONSOLE_WRAPPER/);
+  assert.match(source, /Reflect\.apply\(original, this, args\)/);
+  assert.match(source, /findOpenForgeApp/);
   assert.match(template, /Скачать логи клиентов/);
+});
+
+test("diagnostics bundle captures the currently open client's material, canvas and sync metadata", () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  App.sharedState = grid.sanitizePublicState({
+    revision: 42, userId: "player-1",
+    openedByMaterial: {
+      iron: { "1,2": { x: 1, y: 2, color: "#ffffff", result: "Found", itemType: "sword" } },
+      steel: { "3,4": { x: 3, y: 4, color: "#ffffff", result: "Found", itemType: "sword" } }
+    }
+  });
+  const canvas = {
+    isConnected: true, width: 1200, height: 900, clientWidth: 600, clientHeight: 450,
+    getBoundingClientRect: () => ({ width: 600, height: 450 })
+  };
+  const app = {
+    _material: "steel",
+    _viewUserId: "player-1",
+    _opened: () => ({ "3,4": {} }),
+    element: { querySelector: selector => selector === "#forge-grid-canvas" ? canvas : null }
+  };
+  runtime.ui.windows.forge = app;
+  const bundle = runtime.sandbox.window.FantasyForge.diagnostics.buildDiagnosticsBundle();
+  assert.equal(bundle.schemaVersion, 2);
+  assert.equal(bundle.forge.materialId, "steel");
+  assert.equal(bundle.forge.viewedUserId, "player-1");
+  assert.equal(bundle.runtime.appOpen, true);
+  assert.equal(bundle.runtime.publicStateRevision, 42);
+  assert.equal(bundle.runtime.openedCellsInCurrentView, 1);
+  assert.equal(bundle.runtime.openedCellsByMaterial.iron, 1);
+  assert.equal(bundle.runtime.openedCellsByMaterial.steel, 1);
+  assert.equal(bundle.runtime.canvas.clientWidth, 600);
+  assert.equal(typeof bundle.runtime.sync.socketBound, "boolean");
 });
 
 test("diagnostics log export is bounded by entry count and serialized character budget", () => {
