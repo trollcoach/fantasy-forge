@@ -1963,24 +1963,26 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const targetMaterialId = materialId();
       const settings = readSettings();
       const palette = readPalette();
-      const signature = JSON.stringify({ seed, materialId: targetMaterialId, settings, palette });
+      const signature = JSON.stringify({
+        seed, materialId: targetMaterialId, settings, palette, colorNames: getDraftColorNames()
+      });
       if (signature !== this._generationPreviewSignature) {
         renderPreview();
         return ui.notifications.info("Предпросмотр обновлён. Проверь рисунок и нажми генерацию ещё раз.");
       }
 
       const resetOpened = Boolean(resetOpenedInput.checked);
-      const currentState = getStoredPublicState();
-      const openedCount = Object.keys(currentState.openedByMaterial[targetMaterialId] ?? {}).length;
-      if (resetOpened && openedCount > 0) {
-        const confirmed = window.confirm(
-          "Закрыть " + openedCount + " открытых клеток материала «" + getMaterial(targetMaterialId).label + "»? Остальные материалы не изменятся."
-        );
-        if (!confirmed) return;
-      }
 
       try {
         const oldMap = await ensurePrivateGrid();
+        const openedCount = countAllProgressCells(oldMap, targetMaterialId);
+        if (resetOpened && openedCount > 0) {
+          const confirmed = window.confirm(
+            "Закрыть " + openedCount + " открытых клеток у всех игроков для материала «" +
+            getMaterial(targetMaterialId).label + "»? Остальные материалы не изменятся."
+          );
+          if (!confirmed) return;
+        }
         const replacement = replaceMaterialGrid(oldMap, targetMaterialId, {
           seed, generation: settings, palette, colorNames: getDraftColorNames()
         });
@@ -1999,21 +2001,17 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         brushModeButton.textContent = "Кисть ВЫКЛ";
 
         if (resetOpened) {
-          const nextState = buildPublicStateAfterMaterialSeedChange(currentState, targetMaterialId, true);
-          await game.settings.set(MODULE_ID, STATE_KEY, nextState);
-          this.constructor.updateSharedState(nextState);
-          broadcastGridChanged();
-        } else if (gridDefinitionChanged && openedCount > 0) {
-          // Keep the coordinates already discovered, but recalculate their cell
-          // results from the new hidden grid. This removes stale public copies
-          // of cells that GM previously repainted with the brush.
-          const nextState = rebuildOpenedCellsForMaterial(currentState, privateGridCache, targetMaterialId);
-          if (nextState.revision !== currentState.revision) {
-            await game.settings.set(MODULE_ID, STATE_KEY, nextState);
-            this.constructor.updateSharedState(nextState);
-            broadcastGridChanged();
+          const reset = resetUserProgressForMaterial(privateGridCache, targetMaterialId);
+          if (reset.changed) {
+            await game.settings.set(MODULE_ID, MAP_KEY, reset.map);
+            privateGridCache = reset.map;
           }
         }
+        const nextView = getStoredPublicState(this._viewUserId || game.user.id, privateGridCache);
+        this.constructor.updateSharedState(nextView);
+        // All connected clients refresh their own profile; hidden player data is
+        // never sent in this invalidation message.
+        broadcastGridChanged();
 
         this._draw(this.element.querySelector("#forge-grid-canvas"));
         updateLibraryList();
@@ -2062,11 +2060,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         return ui.notifications.info("Предпросмотр паттерна загружен. Проверь его и нажми копирование ещё раз.");
       }
       const resetOpened = Boolean(resetOpenedInput.checked);
-      const currentState = getStoredPublicState();
-      const openedCount = Object.keys(currentState.openedByMaterial[targetMaterialId] ?? {}).length;
+      const beforeApplyMap = await ensurePrivateGrid();
+      const openedCount = countAllProgressCells(beforeApplyMap, targetMaterialId);
       const resetText = resetOpened && openedCount
-        ? " Будут закрыты " + openedCount + " уже открытых клеток этого материала."
-        : " Уже открытые клетки этого материала останутся прежними.";
+        ? " Будут закрыты " + openedCount + " открытых клеток у всех игроков для этого материала."
+        : " Прогресс всех игроков останется прежним.";
       const confirmed = window.confirm(
         "Скопировать паттерн «" + pattern.name + "» в сетку «" +
         getMaterial(targetMaterialId).label + "»? Seed и ручные изменения этой сетки будут заменены." + resetText
@@ -2074,27 +2072,23 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (!confirmed) return;
       try {
         const previousMap = await ensurePrivateGrid();
-        const nextMap = applyLibraryPatternToMaterial(previousMap, pattern, targetMaterialId);
+        let nextMap = applyLibraryPatternToMaterial(previousMap, pattern, targetMaterialId);
         const gridDefinitionChanged = !sameMaterialGridDefinition(previousMap, nextMap, targetMaterialId);
+        if (resetOpened) {
+          const reset = resetUserProgressForMaterial(nextMap, targetMaterialId);
+          nextMap = reset.map;
+        }
         await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
         await game.settings.set(MODULE_ID, SEED_KEY, pattern.seed);
         privateGridCache = nextMap;
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
-        if (resetOpened && openedCount > 0) {
-          const nextState = buildPublicStateAfterMaterialSeedChange(currentState, targetMaterialId, true);
-          await game.settings.set(MODULE_ID, STATE_KEY, nextState);
-          this.constructor.updateSharedState(nextState);
-          broadcastGridChanged();
-        } else if (gridDefinitionChanged && openedCount > 0) {
-          const nextState = rebuildOpenedCellsForMaterial(currentState, nextMap, targetMaterialId);
-          if (nextState.revision !== currentState.revision) {
-            await game.settings.set(MODULE_ID, STATE_KEY, nextState);
-            this.constructor.updateSharedState(nextState);
-            broadcastGridChanged();
-          }
-        }
+        this._progressBrushEnabled = false;
+        this._progressStroke = null;
+        const nextView = getStoredPublicState(this._viewUserId || game.user.id, nextMap);
+        this.constructor.updateSharedState(nextView);
+        broadcastGridChanged();
         setEditorToMaterial(nextMap, true);
         showGridButton.textContent = "Показать всю сетку GM";
         brushModeButton.textContent = "Кисть ВЫКЛ";
