@@ -1628,6 +1628,114 @@ test("v0.3 workspace uses Foundry-native tabs while keeping one persistent scene
   assert.doesNotMatch(source, /viewState\.set\([^,]+,\s*\{\s*zoom:\s*1,\s*ox:\s*0,\s*oy:\s*0\s*\}\)/);
 });
 
+test("workspace tab clicks call ApplicationV2.changeTab and reconcile the visible panel state", () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  const app = Object.create(App.prototype);
+  const makeClassList = () => {
+    const values = new Set();
+    return {
+      add(value) { values.add(value); },
+      remove(value) { values.delete(value); },
+      contains(value) { return values.has(value); },
+      toggle(value, force) {
+        const next = force === undefined ? !values.has(value) : Boolean(force);
+        if (next) values.add(value);
+        else values.delete(value);
+        return next;
+      }
+    };
+  };
+  const makePanel = tab => ({
+    dataset: { group: "workspace", tab },
+    classList: makeClassList(),
+    attributes: {},
+    hidden: false,
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+  });
+  const panels = [makePanel("grid"), makePanel("tools")];
+  const makeNavItem = tab => ({
+    dataset: { tab, ffFeedback: "tab" },
+    classList: makeClassList(),
+    attributes: {},
+    hidden: false,
+    matches(selector) { return selector.includes(".ff-tab-nav .item"); },
+    closest(selector) {
+      if (selector === ".ff-tab-nav .item[data-tab]" || selector === ".ff-tab-nav .item") return this;
+      if (selector === ".ff-tab-nav") return nav;
+      return null;
+    },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) { return this.attributes[name] ?? null; }
+  });
+  const gridItem = makeNavItem("grid");
+  const toolsItem = makeNavItem("tools");
+  const navItems = [gridItem, toolsItem];
+  const nav = {
+    dataset: { group: "workspace" },
+    setAttribute(name, value) { this[name] = String(value); },
+    querySelectorAll() { return navItems; }
+  };
+  let clickHandler = null;
+  const root = {
+    contains(target) { return navItems.includes(target); },
+    querySelector(selector) { return selector.includes(".ff-tab-nav") ? nav : null; },
+    querySelectorAll(selector) { return selector.includes(".ff-tab-panel") ? panels : []; },
+    addEventListener(type, handler, capture) {
+      assert.equal(type, "click");
+      assert.equal(capture, true);
+      clickHandler = handler;
+    },
+    removeEventListener() {}
+  };
+  app.element = { querySelector: selector => selector === ".forge-grid-shell" ? root : null };
+  app.tabGroups = { workspace: "grid" };
+  const changeCalls = [];
+  app.changeTab = (tab, group, options) => changeCalls.push({ tab, group, options });
+
+  app._bindWorkspaceFeedback();
+  assert.equal(panels[0].hidden, false);
+  assert.equal(panels[1].hidden, true);
+
+  const event = { target: toolsItem };
+  clickHandler(event);
+
+  assert.equal(changeCalls.length, 1);
+  assert.equal(changeCalls[0].tab, "tools");
+  assert.equal(changeCalls[0].group, "workspace");
+  assert.equal(changeCalls[0].options.event, event);
+  assert.equal(changeCalls[0].options.navElement, nav);
+  assert.equal(app.tabGroups.workspace, "tools");
+  assert.equal(panels[0].hidden, true);
+  assert.equal(panels[1].hidden, false);
+  assert.equal(panels[0].classList.contains("active"), false);
+  assert.equal(panels[1].classList.contains("active"), true);
+  assert.equal(gridItem.attributes["aria-selected"], "false");
+  assert.equal(toolsItem.attributes["aria-selected"], "true");
+});
+
+test("workspace navigation hides tabs without a rendered panel for the current role", () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  const app = Object.create(App.prototype);
+  const item = {
+    dataset: { tab: "design" },
+    classList: { toggle() {} },
+    setAttribute(name, value) { this[name] = String(value); }
+  };
+  const nav = { dataset: { group: "workspace" }, querySelectorAll: () => [item], setAttribute() {} };
+  const panel = { dataset: { group: "workspace", tab: "grid" }, classList: { toggle() {} }, setAttribute() {}, hidden: false };
+  const root = {
+    querySelectorAll: () => [panel],
+    querySelector: () => nav
+  };
+  app.element = { querySelector: () => root };
+  app.tabGroups = { workspace: "grid" };
+  app._applyWorkspaceTabPresentation("grid", "workspace", nav);
+  assert.equal(item.hidden, true);
+  assert.equal(item["aria-disabled"], "true");
+});
+
 test("GM workspace keeps existing controls in task-based sections and conditionally hides GM editor from players", () => {
   for (const id of [
     "forge-gm-view-user","forge-gm-open-scope","forge-gm-player-overlay-btn",
