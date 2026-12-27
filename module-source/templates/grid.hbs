@@ -109,7 +109,7 @@
                 <div class="ff-kpi"><span>Открыто в профиле</span><strong>{{openedCount}} / 10 000</strong></div>
               </div>
               {{#if isActiveGM}}
-                <p class="ff-help">Клик по скрытой клетке открывает её выбранному профилю. Правая кнопка закрывает клетку. Для массовых открытий используй прогресс-кисть в разделе «Инструменты».</p>
+                <p class="ff-help">Клик по скрытой клетке открывает её выбранному профилю. ПКМ перемещает сетку во время работы кисти, иначе закрывает клетку. Для массовых открытий используй прогресс-кисть в разделе «Инструменты».</p>
               {{else}}
                 <p class="ff-help">Исследуй сетку, открывая клетки. Результаты остаются в твоём личном прогрессе и синхронизируются с мастером.</p>
               {{/if}}
@@ -250,7 +250,7 @@
                     <div class="forge-player-list">
                       {{#each craftingUsers}}
                         <button class="forge-player-row" type="button" data-ff-open-profile="{{id}}">
-                          <span class="forge-player-avatar">{{#if label}}{{label.[0]}}{{else}}?{{/if}}</span>
+                          <span class="forge-player-avatar">{{initial}}</span>
                           <span class="forge-player-meta">
                             <strong>{{label}}</strong>
                             <small>Мастерство {{mastery}} · {{toolName}}</small>
