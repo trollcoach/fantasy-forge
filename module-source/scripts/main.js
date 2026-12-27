@@ -4650,6 +4650,7 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
       ...base,
       userId: user.id,
       userName: user.name || user.id,
+      userInitial: String(user.name || user.id).slice(0, 1).toUpperCase(),
       isGM: Boolean(game.user?.isGM),
       mastery: profile.mastery,
       toolId: tool.id,
