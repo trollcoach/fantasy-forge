@@ -2,6 +2,21 @@
 
 Current package target: Foundry VTT 14.371.
 
+## v0.4.1 — client performance, editable preview and UI fixes
+
+- Camera pan and zoom no longer redraw the 100×100 canvas each animation frame. The board raster is generated at base coordinates once; camera movement uses a compositor transform. Partial cell updates are drawn in the same base coordinate system so custom-tool reveal results repaint immediately without zooming or moving the view.
+- Cache the GM player-progress schematic by private-map identity and selected material; camera frames no longer rebuild the user-by-cell index.
+- Add a manual color brush to the constructor preview. It edits only a draft override map, supports brush sizes 1–15, keeps the normal grid hidden while preview mode is active, and commits the draft only when the GM applies generation. Preview painting, pan and zoom use the same main work surface.
+- Add a GM-only visual tool test mode on the private grid. It previews the currently selected unsaved tool mask at a configurable mastery level and tracks the hovered/pinned center without changing any player progress.
+- Align preview/image/test overlays with the board origin at every zoom level. Restore the regular canvas/image visibility when leaving preview mode.
+- Remove calls to the incompatible native ApplicationV2 nested tab resolver. The workspace's explicit role-aware panel map handles tab clicks directly, eliminating repeated "No matching tab element" errors from the diagnostics.
+- Keep player rows at intrinsic height in the scrolling pane, prevent long Russian labels from overflowing buttons, and align theme, open-cell count and diagnostics controls in one responsive header row.
+- Open each player's ApplicationV2 profile in a separate window with a cascade position so several players can be inspected side by side.
+- Extend diagnostics with full/partial draw counts, slow full-draw count, last/average/max raster time, camera-frame samples and estimated camera FPS during active movement.
+- Add regressions for base-coordinate incremental rendering, no-full-redraw camera scheduling, preview override persistence, GM test controls, independent profile windows, responsive card sizing, and explicit workspace tab handling.
+
+Performance note: the new camera FPS field is measured during active pointer movement and is not a continuous background FPS sampler. Run a two-client test in Foundry to compare the player client before/after; this export now contains the relevant render/camera data to make that comparison.
+
 ## v0.4.0 — crafting profiles, tools and live preview
 
 - Right-click + drag pans the main grid while either GM brush is active; pointer capture prevents accidental cell edits, and right-click still closes cells when no brush is selected.

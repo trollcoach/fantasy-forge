@@ -625,45 +625,45 @@ function getPatchColorIndex(seed, materialId, x, y, settings = GENERATION_DEFAUL
   return createPatchColorResolver(seed, materialId, settings)(x, y);
 }
 
-function renderPatternPreview(canvas, seed, materialId, rawSettings, rawPalette) {
+function renderPatternPreview(canvas, seed, materialId, rawSettings, rawPalette, rawOverrides = null) {
   if (!canvas || !getMaterial(materialId)) return null;
   const settings = normalizeGenerationSettings(rawSettings);
-  const material = getMaterial(materialId);
   const palette = normalizeMaterialPalette(materialId, rawPalette, settings.colorCount);
-  const cssSize = Math.max(180, Math.min(360, canvas.clientWidth || 300));
-  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const overrides = isPlainObject(rawOverrides) ? rawOverrides : {};
+  const cssSize = Math.max(180, Math.min(600, canvas.clientWidth || 300));
+  const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
   const pixelSize = Math.round(cssSize * dpr);
   if (canvas.width !== pixelSize) canvas.width = pixelSize;
   if (canvas.height !== pixelSize) canvas.height = pixelSize;
-
   const context = canvas.getContext("2d");
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.clearRect(0, 0, pixelSize, pixelSize);
   context.fillStyle = "#20232a";
   context.fillRect(0, 0, pixelSize, pixelSize);
   context.imageSmoothingEnabled = false;
-
   const resolveColor = createPatchColorResolver(seed, materialId, settings);
   for (let y = 0; y < GRID_SIZE; y++) {
     const top = Math.round(y * pixelSize / GRID_SIZE);
     const bottom = Math.round((y + 1) * pixelSize / GRID_SIZE);
     for (let x = 0; x < GRID_SIZE; x++) {
+      const key = x + "," + y;
+      const rawIndex = overrides[key];
+      const index = Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < palette.length
+        ? rawIndex : resolveColor(x, y);
       const left = Math.round(x * pixelSize / GRID_SIZE);
       const right = Math.round((x + 1) * pixelSize / GRID_SIZE);
-      context.fillStyle = palette[resolveColor(x, y)];
+      context.fillStyle = palette[index];
       context.fillRect(left, top, right - left, bottom - top);
     }
   }
-
   context.fillStyle = "rgba(255,255,255,.16)";
   for (let index = 0; index <= GRID_SIZE; index++) {
     const edge = Math.round(index * pixelSize / GRID_SIZE);
     context.fillRect(edge, 0, 1, pixelSize);
     context.fillRect(0, edge, pixelSize, 1);
   }
-  return { seed, materialId, settings };
+  return { seed, materialId, settings, overridesCount: Object.keys(overrides).length };
 }
-
 function generateCell(seed, materialId, x, y, generationSettings = GENERATION_DEFAULTS, colorResolver = null) {
   const material = getMaterial(materialId);
   if (!material || !Number.isInteger(x) || !Number.isInteger(y) ||
@@ -990,6 +990,30 @@ function replaceMaterialGrid(privateMap, materialId, options = {}) {
   };
   return { map: normalizePrivateMap(nextMap, seed), changed };
 }
+function applyGenerationPreviewOverrides(privateMap, materialId, rawOverrides) {
+  if (!privateMap || !getMaterial(materialId) || !isPlainObject(rawOverrides)) return privateMap;
+  const entries = Object.entries(rawOverrides).filter(([key, colorIndex]) => {
+    const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
+    return Boolean(match && Number(match[1]) < GRID_SIZE && Number(match[2]) < GRID_SIZE &&
+      Number.isInteger(colorIndex));
+  });
+  if (!entries.length) return privateMap;
+  const palette = getMaterialPalette(privateMap, materialId);
+  const resolver = createPatchColorResolver(getMaterialSeed(privateMap, materialId), materialId,
+    { ...getMaterialGeneration(privateMap, materialId), palette });
+  const overrides = { ...(privateMap.overridesByMaterial?.[materialId] ?? {}) };
+  for (const [key, rawIndex] of entries) {
+    const colorIndex = Math.round(clampNumber(rawIndex, 0, 0, palette.length - 1, 1));
+    const [x, y] = key.split(",").map(Number);
+    const cell = getCellFromPrivateMap(privateMap, materialId, x, y, resolver, palette);
+    if (cell) overrides[key] = { ...cell, color: palette[colorIndex], colorIndex, manual: true };
+  }
+  return normalizePrivateMap({
+    ...privateMap,
+    overridesByMaterial: { ...(privateMap.overridesByMaterial ?? {}), [materialId]: overrides }
+  }, getMaterialSeed(privateMap, materialId));
+}
+
 function rebuildOpenedCellsForMaterial(rawState, privateMap, materialId) {
   const state = sanitizePublicState(rawState);
   if (!getMaterial(materialId) || !privateMap) return state;
@@ -2125,6 +2149,24 @@ function buildForgeRuntimeDiagnostics(app = null) {
       publicRefreshQueued,
       publicRefreshNeedsRetry
     },
+    renderMetrics: (() => {
+      const metrics = activeApp?._renderMetrics;
+      const samples = Array.isArray(metrics?.samples) ? [...metrics.samples].sort((a, b) => a - b) : [];
+      const frames = Array.isArray(metrics?.cameraFrameIntervals) ? metrics.cameraFrameIntervals : [];
+      const frameAverage = frames.length ? frames.reduce((sum, value) => sum + value, 0) / frames.length : 0;
+      const renderAverage = samples.length ? samples.reduce((sum, value) => sum + value, 0) / samples.length : 0;
+      return {
+        fullDraws: metrics?.fullDraws || 0,
+        partialDraws: metrics?.partialDraws || 0,
+        slowDraws: metrics?.slowDraws || 0,
+        lastFullDrawMs: metrics?.lastFullDrawMs || 0,
+        maxFullDrawMs: Number((metrics?.maxFullDrawMs || 0).toFixed(2)),
+        averageFullDrawMs: Number(renderAverage.toFixed(2)),
+        cameraSampleCount: frames.length,
+        averageCameraFrameMs: Number(frameAverage.toFixed(2)),
+        estimatedCameraFps: frameAverage ? Number((1000 / frameAverage).toFixed(1)) : null
+      };
+    })(),
     uiModes: {
       activeTab: activeApp?.tabGroups?.workspace || "grid",
       colorBrushEnabled: Boolean(activeApp?._edit),
@@ -2639,6 +2681,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     if (playerOverlayButton && isCurrentAuthority()) {
       this._showPlayersOverlay = Boolean(this._showPlayersOverlay);
+      if (this._showPlayersOverlay) this._refreshPlayerProgressOverlay();
       this._updatePlayerOverlayControl();
       playerOverlayButton.onclick = () => {
         this._showPlayersOverlay = !this._showPlayersOverlay;
@@ -2719,10 +2762,19 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       profileButton.onclick = () => {
         const userId = normalizeUserId(profileButton.dataset.ffOpenProfile);
         if (!userId || !isCurrentAuthority()) return;
-        const existing = Object.values(ui.windows ?? {}).find(app =>
-          app instanceof ForgePlayerProfileApp && app.userId === userId
+        const openProfiles = Object.values(ui.windows ?? {}).filter(app =>
+          app instanceof ForgePlayerProfileApp
         );
-        (existing || new ForgePlayerProfileApp(userId)).render({ force: true });
+        const existing = openProfiles.find(app => app.userId === userId);
+        if (existing) {
+          existing.render({ force: true });
+          existing.bringToTop?.();
+        } else {
+          const offset = (openProfiles.length % 8) * 28;
+          new ForgePlayerProfileApp(userId, {
+            position: { left: 90 + offset, top: 70 + offset, width: 520, height: 680 }
+          }).render({ force: true });
+        }
         recordForgeDiagnostic("player_profile_opened", { userId });
       };
     }
@@ -2758,6 +2810,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const previewCanvas = this.element.querySelector("#forge-generation-preview-canvas");
     const previewStatus = editor.querySelector("#forge-preview-status");
     const previewButton = editor.querySelector("#forge-preview-refresh");
+    const previewBrushIndexInput = editor.querySelector("#forge-preview-brush-index");
+    const previewBrushSizeInput = editor.querySelector("#forge-preview-brush-size");
+    const previewBrushToggle = editor.querySelector("#forge-preview-brush-toggle");
+    const previewBrushClear = editor.querySelector("#forge-preview-brush-clear");
+    const toolTestToggle = editor.querySelector("#forge-tool-test-toggle");
+    const toolTestMastery = editor.querySelector("#forge-tool-test-mastery");
+    const toolTestMasteryValue = editor.querySelector("#forge-tool-test-mastery-value");
+    const toolTestStatus = editor.querySelector("#forge-tool-test-status");
     const showGridButton = editor.querySelector("#forge-open-grid-btn");
     const brushModeButton = editor.querySelector("#forge-brush-mode-btn");
     const progressBrushButton = editor.querySelector("#forge-progress-brush-mode-btn");
@@ -2811,6 +2871,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (toolDescriptionInput) toolDescriptionInput.value = selected.description || "";
       if (!preserveDraft) toolPatternDraft = normalizeToolPattern(selected.pattern);
       toolPatternDraft = normalizeToolPattern(toolPatternDraft);
+      this._customToolDraftState = {
+        id: selected.id, name: String(toolNameInput?.value || selected.name),
+        pattern: toolPatternDraft.map(([x, y]) => [x, y])
+      };
+      this._drawGMToolTestOverlay?.();
       const enabled = new Set(toolPatternDraft.map(([x, y]) => x + "," + y));
       toolPatternGrid.replaceChildren();
       for (let y = -TOOL_PATTERN_RADIUS; y <= TOOL_PATTERN_RADIUS; y++) {
@@ -2832,6 +2897,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
             else next.add(key);
             toolPatternDraft = [...next].map(entry => entry.split(",").map(Number));
             renderCustomToolEditor(toolSelect.value, true);
+            this._drawGMToolTestOverlay();
           };
           toolPatternGrid.append(cell);
         }
@@ -3140,7 +3206,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const settings = readSettings();
       const palette = readPalette();
       try {
-        renderPatternPreview(previewCanvas, seed, targetMaterialId, settings, palette);
+        if (!this._generationDraftState ||
+            this._generationDraftState.materialId !== targetMaterialId ||
+            this._generationDraftState.seed !== seed) {
+          this._generationDraftState = { materialId: targetMaterialId, seed, overrides: {} };
+        }
+        this._generationPreviewPalette = palette;
+        renderPatternPreview(previewCanvas, seed, targetMaterialId, settings, palette,
+          this._generationDraftState.overrides);
         this._renderGenerationPreview = renderPreview;
         this._syncGenerationPreview();
         const colorNames = getDraftColorNames();
@@ -3233,6 +3306,45 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       input.addEventListener("input", schedulePreview);
       input.addEventListener("change", schedulePreview);
     }
+    const syncPreviewBrushButton = () => {
+      if (!previewBrushToggle) return;
+      previewBrushToggle.textContent = this._generationPreviewBrushEnabled
+        ? "Кисть предпросмотра ВКЛ" : "Кисть предпросмотра ВЫКЛ";
+      previewBrushToggle.classList.toggle("is-active", Boolean(this._generationPreviewBrushEnabled));
+      previewBrushToggle.setAttribute("aria-pressed", String(Boolean(this._generationPreviewBrushEnabled)));
+    };
+    this._generationPreviewBrushEnabled = false;
+    this._generationPreviewBrushIndex = Number(previewBrushIndexInput?.value || 0);
+    this._generationPreviewBrushSize = Number(previewBrushSizeInput?.value || 1);
+    syncPreviewBrushButton();
+    if (previewBrushToggle) previewBrushToggle.onclick = () => {
+      this._generationPreviewBrushEnabled = !this._generationPreviewBrushEnabled;
+      this._generationPreviewBrushIndex = Number(previewBrushIndexInput?.value || 0);
+      this._generationPreviewBrushSize = Number(previewBrushSizeInput?.value || 1);
+      syncPreviewBrushButton();
+      recordForgeDiagnostic("generation_preview_brush_toggled", {
+        enabled: this._generationPreviewBrushEnabled, materialId: materialId()
+      });
+    };
+    if (previewBrushIndexInput) previewBrushIndexInput.onchange = () => {
+      const max = Math.max(0, readPalette().length - 1);
+      this._generationPreviewBrushIndex = Math.round(clampNumber(
+        Number(previewBrushIndexInput.value), 0, 0, max, 1
+      ));
+      previewBrushIndexInput.value = String(this._generationPreviewBrushIndex);
+    };
+    if (previewBrushSizeInput) previewBrushSizeInput.onchange = () => {
+      this._generationPreviewBrushSize = Math.round(clampNumber(
+        Number(previewBrushSizeInput.value), 1, 1, 15, 1
+      ));
+      previewBrushSizeInput.value = String(this._generationPreviewBrushSize);
+    };
+    if (previewBrushClear) previewBrushClear.onclick = () => {
+      if (this._generationDraftState) this._generationDraftState.overrides = {};
+      renderPreview();
+      ui.notifications.info("Ручные мазки черновика удалены.");
+      recordForgeDiagnostic("generation_preview_brush_cleared", { materialId: materialId() });
+    };
     previewButton.onclick = () => {
       this._generationPreviewEnabled = true;
       renderPreview();
@@ -3241,6 +3353,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const hidePreviewButton = editor.querySelector("#forge-preview-hide");
     if (hidePreviewButton) hidePreviewButton.onclick = () => {
       this._generationPreviewEnabled = false;
+      this._generationPreviewBrushEnabled = false;
+      syncPreviewBrushButton();
       this._syncGenerationPreview();
       recordForgeDiagnostic("generation_preview_hidden", { materialId: materialId() });
     };
@@ -3387,7 +3501,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           const replacement = replaceMaterialGrid(oldMap, targetMaterialId, {
             seed, generation: settings, palette, colorNames: getDraftColorNames()
           });
-          let nextMap = replacement.map;
+          const draftOverrides = this._generationDraftState?.materialId === targetMaterialId &&
+            this._generationDraftState?.seed === seed
+              ? this._generationDraftState.overrides : {};
+          let nextMap = applyGenerationPreviewOverrides(replacement.map, targetMaterialId, draftOverrides);
           if (resetOpened) {
             nextMap = resetUserProgressForMaterial(nextMap, targetMaterialId).map;
           }
@@ -3404,6 +3521,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!result) return;
 
         privateGridCache = result.map;
+        this._generationDraftState = { materialId: targetMaterialId, seed, overrides: {} };
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
@@ -3529,9 +3647,48 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
 
     if (toolSelect) {
-      toolSelect.onchange = () => renderCustomToolEditor(toolSelect.value);
+      toolSelect.onchange = () => {
+        this._selectedCustomToolId = toolSelect.value;
+        renderCustomToolEditor(toolSelect.value);
+      };
       renderCustomToolEditor(this._selectedCustomToolId || DEFAULT_FORGE_TOOL.id);
     }
+    this._gmToolTestMastery = Math.round(clampNumber(
+      Number(toolTestMastery?.value || this._gmToolTestMastery || 1), 1, 1, 10, 1
+    ));
+    this._syncToolTestControls();
+    if (toolTestMastery) toolTestMastery.oninput = () => {
+      this._gmToolTestMastery = Math.round(clampNumber(Number(toolTestMastery.value), 1, 1, 10, 1));
+      if (toolTestMasteryValue) toolTestMasteryValue.textContent = this._gmToolTestMastery + " / 10";
+      this._drawGMToolTestOverlay();
+    };
+    if (toolTestToggle) toolTestToggle.onclick = async () => {
+      try {
+        const enabling = !this._gmToolTestEnabled;
+        if (enabling) await ensurePrivateGrid();
+        this._gmToolTestEnabled = enabling;
+        if (enabling) {
+          this._gmRevealAll = true;
+          this._gmGridCache = null;
+          this._edit = false;
+          this._progressBrushEnabled = false;
+          this._progressStroke = null;
+          this._gmToolTestCenter = this._gmToolTestCenter || { x: 50, y: 50 };
+          this._syncBrushModeButtons();
+          ui.notifications.info("Тест инструмента включён. Перемещай курсор по сетке GM.");
+        } else {
+          ui.notifications.info("Тест инструмента выключен.");
+        }
+        this._syncToolTestControls();
+        this._draw(this.element.querySelector("#forge-grid-canvas"));
+        recordForgeDiagnostic("gm_tool_test_toggled", {
+          enabled: this._gmToolTestEnabled, toolId: this._customToolDraftState?.id || DEFAULT_FORGE_TOOL.id,
+          mastery: this._gmToolTestMastery
+        });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось включить тест инструмента.");
+      }
+    };
     if (toolCreateButton) toolCreateButton.onclick = async () => {
       try {
         const created = await enqueueCraftingOperation(async () => {
@@ -3746,8 +3903,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     setState(progressButton, Boolean(this._progressBrushEnabled),
       progressAction === "close" ? "Кисть закрытия ВКЛ" : "Кисть открытия ВКЛ",
       progressAction === "close" ? "Кисть закрытия ВЫКЛ" : "Кисть открытия ВЫКЛ");
-    setState(fullGridButton, Boolean(this._gmRevealAll),
-      "Скрыть полную сетку GM", "Показать всю сетку GM");
+    setState(fullGridButton, Boolean(this._gmRevealAll), "Скрыть сетку", "Показать сетку");
+    if (fullGridButton) fullGridButton.title = this._gmRevealAll
+      ? "Скрыть полную скрытую сетку GM" : "Показать полную скрытую сетку GM";
   }
 
   _syncGenerationPreview() {
@@ -3758,6 +3916,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.hidden = !visible;
     canvas.setAttribute?.("aria-hidden", String(!visible));
     const board = this.element?.querySelector?.("#forge-grid-canvas");
+    const image = this.element?.querySelector?.("#ff-grid-image");
+    if (board?.style) board.style.opacity = visible ? "0" : "1";
+    if (image?.style) image.style.opacity = visible ? "0" : "1";
     if (!board || !visible) return;
     const width = board.clientWidth || 700;
     const height = board.clientHeight || 650;
@@ -3767,8 +3928,148 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.style.top = geometry.originY + "px";
     canvas.style.width = geometry.boardSize + "px";
     canvas.style.height = geometry.boardSize + "px";
-    canvas.style.transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+    canvas.style.transform = "translate(" +
+      (view.ox + geometry.originX * (view.zoom - 1)) + "px, " +
+      (view.oy + geometry.originY * (view.zoom - 1)) + "px) scale(" + view.zoom + ")";
     canvas.style.transformOrigin = "top left";
+  }
+
+
+  _drawGenerationPreviewCells(cells) {
+    const canvas = this.element?.querySelector?.("#forge-generation-preview-canvas");
+    const state = this._generationDraftState;
+    const palette = this._generationPreviewPalette;
+    if (!canvas || canvas.hidden || !state || !Array.isArray(cells) || !palette?.length) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const width = canvas.width, height = canvas.height;
+    const cellWidth = width / GRID_SIZE, cellHeight = height / GRID_SIZE;
+    for (const cell of cells) {
+      if (!Number.isInteger(cell?.x) || !Number.isInteger(cell?.y) ||
+          cell.x < 0 || cell.y < 0 || cell.x >= GRID_SIZE || cell.y >= GRID_SIZE) continue;
+      const index = state.overrides[cell.x + "," + cell.y];
+      if (!Number.isInteger(index) || index < 0 || index >= palette.length) continue;
+      const left = Math.round(cell.x * cellWidth);
+      const top = Math.round(cell.y * cellHeight);
+      const right = Math.round((cell.x + 1) * cellWidth);
+      const bottom = Math.round((cell.y + 1) * cellHeight);
+      context.fillStyle = palette[index];
+      context.fillRect(left, top, right - left, bottom - top);
+      context.strokeStyle = "rgba(255,255,255,.16)";
+      context.lineWidth = 1;
+      context.strokeRect(left + .5, top + .5, Math.max(0, right - left - 1), Math.max(0, bottom - top - 1));
+    }
+  }
+
+  _beginGenerationPreviewStroke(x, y) {
+    if (!this._generationPreviewVisible || !this._generationPreviewBrushEnabled ||
+        !this._generationDraftState || !this._generationPreviewPalette?.length) return;
+    this._generationPreviewStroke = {
+      last: null,
+      colorIndex: Math.round(clampNumber(this._generationPreviewBrushIndex, 0, 0,
+        this._generationPreviewPalette.length - 1, 1)),
+      brushSize: Math.round(clampNumber(this._generationPreviewBrushSize, 1, 1, 15, 1)),
+      changed: new Map()
+    };
+    this._paintGenerationPreviewSegment(x, y);
+  }
+
+  _paintGenerationPreviewSegment(x, y) {
+    const stroke = this._generationPreviewStroke;
+    const draft = this._generationDraftState;
+    if (!stroke || !draft) return;
+    const changedNow = new Map();
+    const paintAt = (cx, cy) => {
+      const start = -Math.floor((stroke.brushSize - 1) / 2);
+      for (let dy = 0; dy < stroke.brushSize; dy++) {
+        for (let dx = 0; dx < stroke.brushSize; dx++) {
+          const px = cx + start + dx, py = cy + start + dy;
+          if (px < 0 || py < 0 || px >= GRID_SIZE || py >= GRID_SIZE) continue;
+          const key = px + "," + py;
+          draft.overrides[key] = stroke.colorIndex;
+          const cell = { x: px, y: py };
+          stroke.changed.set(key, cell);
+          changedNow.set(key, cell);
+        }
+      }
+    };
+    if (!stroke.last) paintAt(x, y);
+    else {
+      const dx = x - stroke.last.x, dy = y - stroke.last.y;
+      const steps = Math.max(Math.abs(dx), Math.abs(dy));
+      for (let step = 1; step <= Math.max(1, steps); step++) {
+        paintAt(
+          Math.round(stroke.last.x + dx * step / Math.max(1, steps)),
+          Math.round(stroke.last.y + dy * step / Math.max(1, steps))
+        );
+      }
+    }
+    stroke.last = { x, y };
+    this._drawGenerationPreviewCells([...changedNow.values()]);
+  }
+
+  _finishGenerationPreviewStroke() {
+    const stroke = this._generationPreviewStroke;
+    this._generationPreviewStroke = null;
+    if (!stroke?.changed?.size) return;
+    recordForgeDiagnostic("generation_preview_stroke", {
+      materialId: this._generationDraftState?.materialId || this._material,
+      changedCells: stroke.changed.size,
+      colorIndex: stroke.colorIndex,
+      brushSize: stroke.brushSize
+    });
+  }
+
+  _drawGMToolTestOverlay() {
+    const canvas = this.element?.querySelector?.("#forge-tool-test-canvas");
+    if (!canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    if (canvas.width !== 600) canvas.width = 600;
+    if (canvas.height !== 600) canvas.height = 600;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    if (!this._gmToolTestEnabled || !this._gmToolTestCenter) return;
+    const pattern = this._customToolDraftState?.pattern || DEFAULT_FORGE_TOOL.pattern;
+    const mastery = Math.round(clampNumber(this._gmToolTestMastery, 1, 1, 10, 1));
+    const footprint = scaleForgeToolPattern(pattern, mastery);
+    const center = this._gmToolTestCenter;
+    const cellSize = canvas.width / GRID_SIZE;
+    let visibleCells = 0;
+    for (const [dx, dy] of footprint) {
+      const x = center.x + dx, y = center.y + dy;
+      if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) continue;
+      visibleCells++;
+      const left = Math.round(x * cellSize), top = Math.round(y * cellSize);
+      const right = Math.round((x + 1) * cellSize), bottom = Math.round((y + 1) * cellSize);
+      context.fillStyle = (dx === 0 && dy === 0) ? "rgba(255,220,130,.72)" : "rgba(77,205,225,.46)";
+      context.fillRect(left, top, right - left, bottom - top);
+      context.strokeStyle = "rgba(255,255,255,.95)";
+      context.lineWidth = 1.5;
+      context.strokeRect(left + .75, top + .75, Math.max(0, right - left - 1.5), Math.max(0, bottom - top - 1.5));
+    }
+    const status = this.element?.querySelector?.("#forge-tool-test-status");
+    if (status) {
+      const toolName = this._customToolDraftState?.name || DEFAULT_FORGE_TOOL.name;
+      status.textContent = toolName + " · мастерство " + mastery + " · клеток: " + visibleCells +
+        " · центр (" + center.x + ", " + center.y + "). Тест не меняет прогресс.";
+    }
+  }
+
+  _syncToolTestControls() {
+    const button = this.element?.querySelector?.("#forge-tool-test-toggle");
+    const mastery = this.element?.querySelector?.("#forge-tool-test-mastery");
+    const output = this.element?.querySelector?.("#forge-tool-test-mastery-value");
+    if (mastery) {
+      mastery.value = String(this._gmToolTestMastery || 1);
+      mastery.disabled = !this._gmToolTestEnabled;
+    }
+    if (output) output.textContent = String(this._gmToolTestMastery || 1) + " / 10";
+    if (button) {
+      button.textContent = this._gmToolTestEnabled ? "Выключить тест формы" : "Включить тест на сетке";
+      button.classList.toggle("is-active", Boolean(this._gmToolTestEnabled));
+      button.setAttribute("aria-pressed", String(Boolean(this._gmToolTestEnabled)));
+    }
+    this._drawGMToolTestOverlay();
   }
 
   _getGridGeometry(width, height) {
@@ -3843,6 +4144,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     this._playerProgressOverlayCounts = next;
     this._playerProgressOverlayDetails = details;
+    this._playerProgressOverlayMap = privateGridCache;
+    this._playerProgressOverlayMaterial = materialId;
     const canvas = this.element?.querySelector("#forge-grid-canvas");
     if (canvas?.isConnected && changed.length) {
       if (changed.length > 160) this._draw(canvas);
@@ -3856,99 +4159,91 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!canvas?.isConnected || !Array.isArray(cells) || !cells.length) return;
     const context = canvas.getContext("2d");
     if (!context) return;
-    const width = canvas.clientWidth || 700;
-    const height = canvas.clientHeight || 650;
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
+    const width = canvas.clientWidth || 700, height = canvas.clientHeight || 650;
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
     const geometry = this._getGridGeometry(width, height);
+    const renderView = { zoom: 1, ox: 0, oy: 0 };
     const visibleCells = this._getVisibleCells();
     const valid = cells.filter(cell =>
       Number.isInteger(cell?.x) && Number.isInteger(cell?.y) &&
       cell.x >= 0 && cell.y >= 0 && cell.x < GRID_SIZE && cell.y < GRID_SIZE
     );
-    for (const coordinate of valid) {
-      const key = coordinate.x + "," + coordinate.y;
-      const baseCell = visibleCells[key];
-      const left = this._gridScreenX(coordinate.x, geometry, view, dpr);
-      const right = this._gridScreenX(coordinate.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(coordinate.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(coordinate.y + 1, geometry, view, dpr);
-      context.fillStyle = baseCell ? safeColor(baseCell.color) : "#20232a";
+    for (const cell of valid) {
+      const key = cell.x + "," + cell.y;
+      const base = visibleCells[key];
+      const left = this._gridScreenX(cell.x, geometry, renderView, dpr);
+      const right = this._gridScreenX(cell.x + 1, geometry, renderView, dpr);
+      const top = this._gridScreenY(cell.y, geometry, renderView, dpr);
+      const bottom = this._gridScreenY(cell.y + 1, geometry, renderView, dpr);
+      context.fillStyle = base ? safeColor(base.color) : "#20232a";
       context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
       if (isCurrentAuthority() && this._showPlayersOverlay) {
         this._drawPlayerOverlayCell(context, left, top, right, bottom, this._playerProgressOverlayCounts?.[key] ?? 0);
       }
     }
     context.fillStyle = "rgba(255,255,255,.24)";
-    for (const coordinate of valid) {
-      const left = this._gridScreenX(coordinate.x, geometry, view, dpr);
-      const right = this._gridScreenX(coordinate.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(coordinate.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(coordinate.y + 1, geometry, view, dpr);
+    for (const cell of valid) {
+      const left = this._gridScreenX(cell.x, geometry, renderView, dpr);
+      const right = this._gridScreenX(cell.x + 1, geometry, renderView, dpr);
+      const top = this._gridScreenY(cell.y, geometry, renderView, dpr);
+      const bottom = this._gridScreenY(cell.y + 1, geometry, renderView, dpr);
       context.fillRect(left, top, 1, Math.max(0, bottom - top));
       context.fillRect(right, top, 1, Math.max(0, bottom - top));
       context.fillRect(left, top, Math.max(0, right - left), 1);
       context.fillRect(left, bottom, Math.max(0, right - left), 1);
     }
+    const metrics = this._renderMetrics ||= { fullDraws: 0, partialDraws: 0, slowDraws: 0, samples: [], cameraFrameIntervals: [] };
+    metrics.partialDraws++;
+    metrics.lastPartialCellCount = valid.length;
   }
+
 
   _draw(canvas) {
     if (!canvas?.isConnected) return;
+    const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     const context = canvas.getContext("2d");
+    if (!context) return;
     const opened = this._getVisibleCells();
-    if (isCurrentAuthority() && this._showPlayersOverlay && privateGridCache) {
-      const details = buildPlayersProgressDetails(
-        privateGridCache, this._material || MATERIALS[0].id, getWorldUsers()
-      );
-      this._playerProgressOverlayDetails = details;
-      this._playerProgressOverlayCounts = Object.fromEntries(
-        Object.entries(details).map(([key, names]) => [key, names.length])
-      );
+    const materialId = this._material || MATERIALS[0].id;
+    if (isCurrentAuthority() && this._showPlayersOverlay && privateGridCache &&
+        (this._playerProgressOverlayMap !== privateGridCache ||
+         this._playerProgressOverlayMaterial !== materialId ||
+         !this._playerProgressOverlayDetails)) {
+      this._refreshPlayerProgressOverlay();
     }
-    const width = canvas.clientWidth || 700;
-    const height = canvas.clientHeight || 650;
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const width = canvas.clientWidth || 700, height = canvas.clientHeight || 650;
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
     const pixelWidth = Math.max(1, Math.round(width * dpr));
     const pixelHeight = Math.max(1, Math.round(height * dpr));
-
     if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     context.setTransform(1, 0, 0, 1, 0, 0);
-    // Keep this plane transparent. In the future an image can sit below it;
-    // unrevealed cells will mask the image and opened cells can expose it.
     context.clearRect(0, 0, pixelWidth, pixelHeight);
     context.imageSmoothingEnabled = false;
 
     const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
+    const renderView = { zoom: 1, ox: 0, oy: 0 };
     const geometry = this._getGridGeometry(width, height);
     this._syncSceneLayers(canvas, width, height, pixelWidth, pixelHeight, view, geometry);
     const sceneRoot = this.element?.querySelector?.("#ff-scene-layers");
     const imageRevealMode = Boolean(sceneRoot?.dataset?.ffRevealMode === "image" &&
       sceneRoot.querySelector("#ff-grid-image")?.complete &&
       sceneRoot.querySelector("#ff-grid-image")?.naturalWidth > 0);
-
-    // In image-reveal mode, cover the board with an opaque mask and clear only
-    // discovered cells. In colour mode the viewport background remains visible
-    // and discovered cells retain their original material colours.
     if (imageRevealMode) {
-      const boardLeft = this._gridScreenX(0, geometry, view, dpr);
-      const boardRight = this._gridScreenX(GRID_SIZE, geometry, view, dpr);
-      const boardTop = this._gridScreenY(0, geometry, view, dpr);
-      const boardBottom = this._gridScreenY(GRID_SIZE, geometry, view, dpr);
+      const left = this._gridScreenX(0, geometry, renderView, dpr);
+      const right = this._gridScreenX(GRID_SIZE, geometry, renderView, dpr);
+      const top = this._gridScreenY(0, geometry, renderView, dpr);
+      const bottom = this._gridScreenY(GRID_SIZE, geometry, renderView, dpr);
       context.fillStyle = "#20232a";
-      context.fillRect(boardLeft, boardTop, Math.max(0, boardRight - boardLeft), Math.max(0, boardBottom - boardTop));
+      context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
     }
-
-    // Every shared cell edge is rounded once in physical pixels. Neighbouring
-    // cells therefore meet exactly: no accumulated fractional-coordinate drift.
     for (const cell of Object.values(opened)) {
-      const left = this._gridScreenX(cell.x, geometry, view, dpr);
-      const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(cell.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
-      if (imageRevealMode) {
-        context.clearRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
-      } else {
+      const left = this._gridScreenX(cell.x, geometry, renderView, dpr);
+      const right = this._gridScreenX(cell.x + 1, geometry, renderView, dpr);
+      const top = this._gridScreenY(cell.y, geometry, renderView, dpr);
+      const bottom = this._gridScreenY(cell.y + 1, geometry, renderView, dpr);
+      if (imageRevealMode) context.clearRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+      else {
         context.fillStyle = safeColor(cell.color);
         context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
       }
@@ -3959,39 +4254,69 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const match = /^(\d+),(\d+)$/.exec(key);
         if (!match) continue;
         const x = Number(match[1]), y = Number(match[2]);
-        const left = this._gridScreenX(x, geometry, view, dpr);
-        const right = this._gridScreenX(x + 1, geometry, view, dpr);
-        const top = this._gridScreenY(y, geometry, view, dpr);
-        const bottom = this._gridScreenY(y + 1, geometry, view, dpr);
+        const left = this._gridScreenX(x, geometry, renderView, dpr);
+        const right = this._gridScreenX(x + 1, geometry, renderView, dpr);
+        const top = this._gridScreenY(y, geometry, renderView, dpr);
+        const bottom = this._gridScreenY(y + 1, geometry, renderView, dpr);
         this._drawPlayerOverlayCell(context, left, top, right, bottom, count);
       }
       this._updatePlayerOverlayControl();
     }
-
-    // Crisp grid lines: one physical pixel, drawn after the cell fills.
     context.fillStyle = "rgba(255,255,255,.24)";
-    const boardLeft = this._gridScreenX(0, geometry, view, dpr);
-    const boardRight = this._gridScreenX(GRID_SIZE, geometry, view, dpr);
-    const boardTop = this._gridScreenY(0, geometry, view, dpr);
-    const boardBottom = this._gridScreenY(GRID_SIZE, geometry, view, dpr);
+    const boardLeft = this._gridScreenX(0, geometry, renderView, dpr);
+    const boardRight = this._gridScreenX(GRID_SIZE, geometry, renderView, dpr);
+    const boardTop = this._gridScreenY(0, geometry, renderView, dpr);
+    const boardBottom = this._gridScreenY(GRID_SIZE, geometry, renderView, dpr);
     for (let index = 0; index <= GRID_SIZE; index++) {
-      const x = this._gridScreenX(index, geometry, view, dpr);
-      const y = this._gridScreenY(index, geometry, view, dpr);
+      const x = this._gridScreenX(index, geometry, renderView, dpr);
+      const y = this._gridScreenY(index, geometry, renderView, dpr);
       context.fillRect(x, boardTop, 1, Math.max(0, boardBottom - boardTop));
       context.fillRect(boardLeft, y, Math.max(0, boardRight - boardLeft), 1);
     }
-
+    this._syncGenerationPreview();
+    this._drawGMToolTestOverlay?.();
     this._updateZoomLabel();
+    const elapsed = Math.max(0, (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt);
+    const metrics = this._renderMetrics ||= {
+      fullDraws: 0, partialDraws: 0, slowDraws: 0, lastFullDrawMs: 0, maxFullDrawMs: 0,
+      samples: [], cameraFrameIntervals: []
+    };
+    metrics.fullDraws++;
+    metrics.lastFullDrawMs = Number(elapsed.toFixed(2));
+    metrics.maxFullDrawMs = Math.max(metrics.maxFullDrawMs, elapsed);
+    metrics.samples.push(elapsed);
+    if (metrics.samples.length > 120) metrics.samples.shift();
+    if (elapsed > 20) {
+      metrics.slowDraws++;
+      const now = Date.now();
+      if (!metrics.lastSlowDiagnosticAt || now - metrics.lastSlowDiagnosticAt > 3000) {
+        metrics.lastSlowDiagnosticAt = now;
+        recordForgeDiagnostic("canvas_full_draw_slow", {
+          elapsedMs: Number(elapsed.toFixed(2)), openedCells: Object.keys(opened).length,
+          materialId, dpr, zoom: view.zoom
+        }, "WARN");
+      }
+    }
   }
+
 
   _syncSceneLayers(canvas, width, height, pixelWidth, pixelHeight, view, geometry) {
     const root = this.element?.querySelector?.("#ff-scene-layers");
     if (!root) return;
-    const transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+    const boardTranslateX = view.ox + geometry.originX * (view.zoom - 1);
+    const boardTranslateY = view.oy + geometry.originY * (view.zoom - 1);
+    const transform = "translate(" + boardTranslateX + "px, " + boardTranslateY + "px) scale(" + view.zoom + ")";
+    const mainCanvas = root.querySelector("#forge-grid-canvas");
+    if (mainCanvas) {
+      const mainTransform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+      if (mainCanvas.style.transform !== mainTransform) mainCanvas.style.transform = mainTransform;
+      mainCanvas.style.transformOrigin = "top left";
+    }
     const image = root.querySelector("#ff-grid-image");
     const overlay = root.querySelector("#ff-board-overlay");
     const effects = root.querySelector("#ff-effects-canvas");
     const preview = root.querySelector("#forge-generation-preview-canvas");
+    const toolTest = root.querySelector("#forge-tool-test-canvas");
     const applyBoardGeometry = element => {
       if (!element) return;
       const values = {
@@ -4008,10 +4333,15 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     applyBoardGeometry(image);
     applyBoardGeometry(overlay);
     applyBoardGeometry(preview);
+    applyBoardGeometry(toolTest);
+    const previewVisible = Boolean(this._generationPreviewEnabled && this._generationPreviewTabActive);
     if (preview) {
-      preview.style.opacity = "0.88";
-      preview.hidden = !(this._generationPreviewEnabled && this._generationPreviewTabActive);
+      preview.style.opacity = "0.9";
+      preview.hidden = !previewVisible;
     }
+    if (mainCanvas) mainCanvas.style.opacity = previewVisible ? "0" : "1";
+    if (image) image.style.opacity = previewVisible ? "0" : "1";
+    if (toolTest) toolTest.hidden = !Boolean(this._gmToolTestEnabled);
     if (effects) {
       if (effects.width !== pixelWidth) effects.width = pixelWidth;
       if (effects.height !== pixelHeight) effects.height = pixelHeight;
@@ -4040,19 +4370,45 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
   }
 
+  _applyCameraTransform(canvas) {
+    if (!canvas?.isConnected) return;
+    const view = this.constructor.viewState.get(this) || { zoom: 1, ox: 0, oy: 0 };
+    const width = canvas.clientWidth || 700, height = canvas.clientHeight || 650;
+    const geometry = this._getGridGeometry(width, height);
+    const transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+    if (canvas.style) {
+      if (canvas.style.transform !== transform) canvas.style.transform = transform;
+      canvas.style.transformOrigin = "top left";
+    }
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    this._syncSceneLayers(canvas, width, height,
+      Math.max(1, Math.round(width * dpr)), Math.max(1, Math.round(height * dpr)), view, geometry);
+    this._updateZoomLabel();
+  }
+
   _scheduleCameraDraw(canvas) {
     if (this._cameraDrawFrame != null) return;
-    const draw = () => {
+    const draw = timestamp => {
       this._cameraDrawFrame = null;
-      if (canvas?.isConnected) this._draw(canvas);
+      if (!canvas?.isConnected) return;
+      const now = Number.isFinite(timestamp) ? timestamp : Date.now();
+      const metrics = this._renderMetrics ||= {
+        fullDraws: 0, partialDraws: 0, slowDraws: 0, lastFullDrawMs: 0,
+        maxFullDrawMs: 0, samples: [], cameraFrameIntervals: []
+      };
+      if (metrics.lastCameraFrameAt) {
+        metrics.cameraFrameIntervals.push(now - metrics.lastCameraFrameAt);
+        if (metrics.cameraFrameIntervals.length > 120) metrics.cameraFrameIntervals.shift();
+      }
+      metrics.lastCameraFrameAt = now;
+      this._applyCameraTransform(canvas);
     };
     if (typeof window.requestAnimationFrame === "function") {
       this._cameraDrawFrame = window.requestAnimationFrame(draw);
     } else {
-      this._cameraDrawFrame = window.setTimeout(draw, 16);
+      this._cameraDrawFrame = window.setTimeout(() => draw(Date.now()), 16);
     }
   }
-
   _bindCanvasPointer(canvas) {
     if (!canvas) return;
     if (this._ffPointerCanvas === canvas) return;
@@ -4069,7 +4425,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.oncontextmenu = async event => {
       if (event.button !== 2) return;
       const view = this.constructor.viewState.get(this);
-      if (isCurrentAuthority() && (this._edit || this._progressBrushEnabled || this._generationPreviewVisible)) {
+      if (isCurrentAuthority() && (this._edit || this._progressBrushEnabled ||
+          this._generationPreviewVisible || this._gmToolTestEnabled)) {
         event.preventDefault();
         return;
       }
@@ -4099,7 +4456,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.onpointerdown = event => {
       const view = this.constructor.viewState.get(this);
       if (!view || event.isPrimary === false) return;
-      const brushNavigationMode = isCurrentAuthority() && (this._edit || this._progressBrushEnabled);
+      const brushNavigationMode = isCurrentAuthority() &&
+        (this._edit || this._progressBrushEnabled || this._generationPreviewVisible || this._gmToolTestEnabled);
       if (event.button === 2 && brushNavigationMode) {
         event.preventDefault();
         view.pointerId = event.pointerId;
@@ -4115,15 +4473,30 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         recordForgeDiagnostic("canvas_pan_started", {
           pointerType: event.pointerType || "mouse",
           button: "right",
-          brushMode: this._edit ? "color" : "progress",
+          brushMode: this._generationPreviewVisible ? "generation-preview" :
+            this._gmToolTestEnabled ? "tool-test" : this._edit ? "color" : "progress",
           materialId: this._material || MATERIALS[0].id,
           zoom: view.zoom
         }, "DEBUG");
         return;
       }
       if (event.button !== 0) return;
-      if (this._generationPreviewVisible) {
+      if (this._generationPreviewVisible && this._generationPreviewBrushEnabled) {
+        const cell = getCell(event);
+        if (!cell) return;
         event.preventDefault();
+        view.pointerId = event.pointerId;
+        view.previewPainting = true;
+        try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+        this._beginGenerationPreviewStroke(cell.x, cell.y);
+        return;
+      }
+      if (isCurrentAuthority() && this._gmToolTestEnabled) {
+        const cell = getCell(event);
+        if (!cell) return;
+        event.preventDefault();
+        this._gmToolTestCenter = cell;
+        this._drawGMToolTestOverlay();
         return;
       }
       if (isCurrentAuthority() && this._edit && this._gmRevealAll) {
@@ -4167,6 +4540,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const view = this.constructor.viewState.get(this);
       if (!view) return;
       if (view.pointerId != null && event.pointerId !== view.pointerId) return;
+      if (view.previewPainting && this._generationPreviewVisible && this._generationPreviewBrushEnabled) {
+        const cell = getCell(event);
+        if (cell) this._paintGenerationPreviewSegment(cell.x, cell.y);
+        return;
+      }
       if (view.brushPainting && isCurrentAuthority() && this._edit && this._gmRevealAll) {
         const cell = getCell(event);
         if (cell) this._paintBrushSegment(cell.x, cell.y);
@@ -4179,6 +4557,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
       if (!view.dragging) {
         const cell = getCell(event);
+        if (cell && isCurrentAuthority() && this._gmToolTestEnabled) {
+          const previous = this._gmToolTestCenter;
+          if (!previous || previous.x !== cell.x || previous.y !== cell.y) {
+            this._gmToolTestCenter = cell;
+            this._drawGMToolTestOverlay();
+          }
+          return;
+        }
         if (cell) {
           const key = cell.x + "," + cell.y;
           const cells = isCurrentAuthority() && this._gmRevealAll
@@ -4226,6 +4612,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       view.pointerId = null;
       if (!wasPointerUp) view.pan = false;
       canvas.classList.remove("ff-is-dragging");
+      if (view.previewPainting) {
+        view.previewPainting = false;
+        this._finishGenerationPreviewStroke();
+      }
       if (view.brushPainting) {
         view.brushPainting = false;
         this._finishBrushStroke();
@@ -4261,8 +4651,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     canvas.onclick = async event => {
       const view = this.constructor.viewState.get(this);
-      if (this._generationPreviewVisible) return;
-      if (view?.brushPainting || view?.progressPainting) return;
+      if (this._generationPreviewVisible || this._gmToolTestEnabled) return;
+      if (view?.brushPainting || view?.progressPainting || view?.previewPainting) return;
       if (isCurrentAuthority() && this._progressBrushEnabled) return;
       if (this._suppressNextCanvasClick) {
         this._suppressNextCanvasClick = false;
@@ -4313,8 +4703,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           state = await gm.query(QUERY_REVEAL, payload, { timeout: 15000 });
         }
         this.constructor.updateSharedState(state);
-        const openedCell = state?.openedByMaterial?.[payload.material]?.[cell.x + "," + cell.y];
-        if (openedCell) this._drawCells([openedCell]);
+        const changedCells = clientFootprint.map(index => ({
+          x: index % GRID_SIZE,
+          y: Math.floor(index / GRID_SIZE)
+        })).map(coordinate =>
+          state?.openedByMaterial?.[payload.material]?.[coordinate.x + "," + coordinate.y]
+        ).filter(Boolean);
+        if (changedCells.length) this._drawCells(changedCells);
         else this._draw(canvas);
         this._updateLabels();
         recordForgeDiagnostic("reveal_request_completed", {
@@ -4443,29 +4838,17 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const tabGroup = tabNav?.dataset?.group || group;
       recordForgeDiagnostic("ui_workspace_tab_clicked", { tab: tabId, group: tabGroup });
 
-      let nativeChangeInvoked = false;
-      try {
-        if (typeof this.changeTab === "function") {
-          // Explicit navElement matters when an Application has nested panel wrappers
-          // and more than one tab group is declared in its static configuration.
-          this.changeTab(tabId, tabGroup, { event, navElement: tabNav, force: true });
-          nativeChangeInvoked = true;
-        }
-      } catch (error) {
-        recordForgeDiagnostic("ui_workspace_tab_native_change_failed", {
-          tab: tabId, group: tabGroup, message: error?.message || String(error)
-        }, "WARN");
-      }
-
-      // Keep native ApplicationV2 navigation as the primary path, then reconcile
-      // the visible panels and tabGroups state. This also covers markup variations
-      // where Foundry's delegated tab handler cannot resolve the intended panel.
+      // This workspace uses a persistent canvas and role-dependent nested panels.
+      // Route clicks exclusively through the explicit panel map; Foundry's delegated
+      // selector cannot resolve these nested elements in this ApplicationV2 markup.
+      event.preventDefault?.();
+      event.stopImmediatePropagation?.();
       const applied = this._applyWorkspaceTabPresentation(tabId, tabGroup, tabNav);
       recordForgeDiagnostic(applied ? "ui_workspace_tab_changed" : "ui_workspace_tab_unavailable", {
         tab: tabId,
         group: tabGroup,
         activeTab: this.tabGroups?.[tabGroup] ?? null,
-        nativeChangeInvoked,
+        nativeChangeInvoked: false,
         panelVisible: applied
       }, applied ? "INFO" : "WARN");
     };
@@ -4495,7 +4878,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   _eventToGridCell(event, canvas, width, height, view) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = canvas.parentElement?.getBoundingClientRect?.() || canvas.getBoundingClientRect();
     const geometry = this._getGridGeometry(width, height);
     const localX = event.clientX - rect.left;
     const localY = event.clientY - rect.top;
@@ -4732,13 +5115,16 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (zoomOut) zoomOut.onclick = () => this._zoom(canvas, 0.8, canvas.clientWidth / 2, canvas.clientHeight / 2);
     if (zoomReset) zoomReset.onclick = () => {
       view.zoom = 1; view.ox = 0; view.oy = 0;
-      this._draw(canvas);
+      this._applyCameraTransform(canvas);
       this._persistCamera();
       recordForgeDiagnostic("camera_reset", { zoom: 1, ox: 0, oy: 0 });
     };
     canvas.onwheel = event => {
       event.preventDefault();
-      const rect = canvas.getBoundingClientRect();
+      // The canvas itself is compositor-transformed during camera motion.
+      // Zoom anchors must therefore be measured against the stationary viewport,
+      // not the already-scaled canvas bounding rectangle.
+      const rect = canvas.parentElement?.getBoundingClientRect?.() || canvas.getBoundingClientRect();
       this._zoom(canvas, event.deltaY < 0 ? 1.15 : 0.87, event.clientX - rect.left, event.clientY - rect.top);
     };
   }
@@ -4750,7 +5136,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     view.ox = centerX - (centerX - view.ox) * ratio;
     view.oy = centerY - (centerY - view.oy) * ratio;
     view.zoom = nextZoom;
-    this._draw(canvas);
+    this._applyCameraTransform(canvas);
     this._persistCamera();
   }
 }
@@ -4875,7 +5261,8 @@ window.FantasyForge = {
     countUserProgressCells, countAllProgressCells, setUserProgressCells, setProgressForUsers,
     buildPlayersProgressOverlay, buildPlayersProgressDetails, copyUserProgress,
     resetUserProgressForMaterial, migrateLegacySharedProgress, buildUserProgressView,
-    replaceMaterialGrid, sameMaterialGridDefinition, rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
+    replaceMaterialGrid, sameMaterialGridDefinition, applyGenerationPreviewOverrides,
+    rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
     buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange,
     normalizeToolPattern, normalizeForgeTools, normalizeForgeStats, normalizeForgeCraftingData,

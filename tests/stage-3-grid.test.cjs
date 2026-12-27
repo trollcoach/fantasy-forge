@@ -1632,7 +1632,7 @@ test("v0.3 workspace uses Foundry-native tabs while keeping one persistent scene
   assert.doesNotMatch(source, /viewState\.set\([^,]+,\s*\{\s*zoom:\s*1,\s*ox:\s*0,\s*oy:\s*0\s*\}\)/);
 });
 
-test("workspace tab clicks call ApplicationV2.changeTab and reconcile the visible panel state", () => {
+test("workspace tab clicks use the explicit panel map without invoking the unsupported native tab resolver", () => {
   const runtime = createRuntimeHarness();
   const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
   const app = Object.create(App.prototype);
@@ -1701,14 +1701,18 @@ test("workspace tab clicks call ApplicationV2.changeTab and reconcile the visibl
   assert.equal(panels[0].hidden, false);
   assert.equal(panels[1].hidden, true);
 
-  const event = { target: toolsItem };
+  let prevented = false;
+  let propagationStopped = false;
+  const event = {
+    target: toolsItem,
+    preventDefault() { prevented = true; },
+    stopImmediatePropagation() { propagationStopped = true; }
+  };
   clickHandler(event);
 
-  assert.equal(changeCalls.length, 1);
-  assert.equal(changeCalls[0].tab, "tools");
-  assert.equal(changeCalls[0].group, "workspace");
-  assert.equal(changeCalls[0].options.event, event);
-  assert.equal(changeCalls[0].options.navElement, nav);
+  assert.equal(changeCalls.length, 0);
+  assert.equal(prevented, true);
+  assert.equal(propagationStopped, true);
   assert.equal(app.tabGroups.workspace, "tools");
   assert.equal(panels[0].hidden, true);
   assert.equal(panels[1].hidden, false);
@@ -1782,7 +1786,7 @@ test("layered scene exposes image, material mask, effects and overlay planes wit
   assert.match(source, /applyBoardGeometry\(overlay\)/);
   assert.match(source, /imageRevealMode/);
   assert.match(source, /context\.clearRect\(left, top/);
-  assert.match(source, /context\.fillRect\(boardLeft, boardTop/);
+  assert.match(source, /context\.fillRect\(left, top/);
 });
 
 test("button feedback is namespaced and does not install global document listeners", () => {
@@ -2170,7 +2174,7 @@ test("constructor preview is hosted on the main scene canvas and tool/player pro
   assert.match(template, /id="forge-preview-hide"/);
   assert.match(template, /id="forge-custom-tool-pattern"/);
   assert.match(template, /data-ff-open-profile/);
-  assert.match(source, /new ForgePlayerProfileApp\(userId\)/);
+  assert.match(source, /new ForgePlayerProfileApp\(userId,\s*\{/);
   assert.match(source, /_syncGenerationPreview\(\)/);
   assert.match(source, /_generationPreviewTabActive/);
   assert.match(source, /renderCustomToolEditor\(toolSelect\.value, true\)/);
@@ -2178,6 +2182,99 @@ test("constructor preview is hosted on the main scene canvas and tool/player pro
   assert.match(css, /ff-generation-preview-layer/);
   assert.match(css, /forge-player-row/);
   assert.match(css, /forge-tool-pattern-cell/);
+});
+
+test("generation preview manual color overrides survive render and commit into only the selected material", () => {
+  const base = plain(grid.normalizePrivateMap({ seed: "preview-seed" }, "preview-seed"));
+  const preview = plain(grid.applyGenerationPreviewOverrides(base, "iron", {
+    "3,4": 2, "8,9": 1, "100,2": 1, "bad": 2, "2,2": 99
+  }));
+  assert.equal(preview.overridesByMaterial.iron["3,4"].manual, true);
+  assert.equal(preview.overridesByMaterial.iron["3,4"].colorIndex, 2);
+  assert.equal(preview.overridesByMaterial.iron["3,4"].color,
+    grid.getMaterialPalette(preview, "iron")[2]);
+  assert.equal(preview.overridesByMaterial.iron["8,9"].colorIndex, 1);
+  assert.equal(preview.overridesByMaterial.iron["100,2"], undefined);
+  assert.equal(preview.overridesByMaterial.iron.bad, undefined);
+  assert.equal(preview.overridesByMaterial.iron["2,2"].colorIndex,
+    grid.getCellFromPrivateMap(base, "iron", 2, 2).colorIndex);
+  assert.deepEqual(plain(preview.overridesByMaterial.steel), {});
+  assert.deepEqual(plain(base.progressByUser), plain(preview.progressByUser));
+});
+
+test("camera drag scheduling uses a compositor transform and never invokes the 100x100 full renderer", () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  const app = Object.create(App.prototype);
+  const calls = { fullDraw: 0, transform: 0 };
+  const canvas = { isConnected: true };
+  app._applyCameraTransform = () => { calls.transform++; };
+  app._draw = () => { calls.fullDraw++; };
+  const original = runtime.sandbox.window.requestAnimationFrame;
+  runtime.sandbox.window.requestAnimationFrame = callback => { callback(100); return 1; };
+  app.constructor.viewState.set(app, { zoom: 2, ox: -120, oy: -45 });
+  app._scheduleCameraDraw(canvas);
+  runtime.sandbox.window.requestAnimationFrame = original;
+  assert.equal(calls.transform, 1);
+  assert.equal(calls.fullDraw, 0);
+  assert.equal(app._renderMetrics.cameraFrameIntervals.length, 0);
+});
+
+test("render performance metrics are included in diagnostics without background polling", () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  const app = Object.create(App.prototype);
+  const canvas = {
+    isConnected: true, width: 800, height: 600, clientWidth: 800, clientHeight: 600,
+    getBoundingClientRect: () => ({ width: 800, height: 600 })
+  };
+  app.element = {
+    querySelector: selector => selector === "#forge-grid-canvas" ? canvas : null
+  };
+  app._renderMetrics = {
+    fullDraws: 15, partialDraws: 140, slowDraws: 2,
+    lastFullDrawMs: 8.2, maxFullDrawMs: 25.4,
+    samples: [5, 6, 8], cameraFrameIntervals: [16, 17, 15]
+  };
+  App.sharedState = grid.sanitizePublicState({ revision: 1, openedByMaterial: {} });
+  runtime.ui.windows.forge = app;
+  const bundle = runtime.sandbox.window.FantasyForge.diagnostics.buildDiagnosticsBundle();
+  assert.equal(bundle.runtime.renderMetrics.fullDraws, 15);
+  assert.equal(bundle.runtime.renderMetrics.partialDraws, 140);
+  assert.equal(bundle.runtime.renderMetrics.slowDraws, 2);
+  assert.equal(bundle.runtime.renderMetrics.averageFullDrawMs, 6.33);
+  assert.equal(bundle.runtime.renderMetrics.estimatedCameraFps, 62.5);
+});
+
+test("GM tool-test mode and constructor brush have separate non-mutating input paths", () => {
+  assert.match(template, /id="forge-tool-test-toggle"/);
+  assert.match(template, /id="forge-tool-test-mastery"/);
+  assert.match(template, /id="forge-tool-test-canvas"/);
+  assert.match(template, /id="forge-preview-brush-toggle"/);
+  assert.match(template, /id="forge-preview-brush-index"/);
+  assert.match(source, /_beginGenerationPreviewStroke/);
+  assert.match(source, /_finishGenerationPreviewStroke/);
+  assert.match(source, /_drawGMToolTestOverlay/);
+  assert.match(source, /buildPlayerRevealIndices/);
+  assert.match(source, /applyGenerationPreviewOverrides/);
+  assert.match(source, /previewPainting/);
+  assert.match(css, /forge-preview-brush-controls/);
+  assert.match(css, /forge-tool-test-controls/);
+});
+
+test("player profile windows use unique per-player IDs and visible cascade positions", () => {
+  assert.match(source, /id: "fantasy-forge-player-profile-" \+ String\(userId/);
+  assert.match(source, /const openProfiles = Object\.values\(ui\.windows/);
+  assert.match(source, /left: 90 \+ offset, top: 70 \+ offset/);
+});
+
+test("responsive UI prevents player cards and action buttons from overflowing their containers", () => {
+  assert.match(css, /ff-panel-scroll > \.ff-card/);
+  assert.match(css, /forge-player-list[\s\S]*?flex: 0 0 auto/);
+  assert.match(css, /forge-player-row[\s\S]*?min-height: 66px/);
+  assert.match(css, /ff-top-actions[\s\S]*?grid-template-columns: minmax\(116px,1fr\) auto auto/);
+  assert.match(css, /overflow-wrap: anywhere/);
+  assert.match(css, /forge-custom-tool-actions[\s\S]*?min-height: 42px/);
 });
 
 test("crafting statistics and custom tool profile window expose a stable public API", () => {
