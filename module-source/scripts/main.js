@@ -3916,6 +3916,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.hidden = !visible;
     canvas.setAttribute?.("aria-hidden", String(!visible));
     const board = this.element?.querySelector?.("#forge-grid-canvas");
+    const image = this.element?.querySelector?.("#ff-grid-image");
+    if (board) board.style.opacity = visible ? "0" : "1";
+    if (image) image.style.opacity = visible ? "0" : "1";
     if (!board || !visible) return;
     const width = board.clientWidth || 700;
     const height = board.clientHeight || 650;
@@ -3929,12 +3932,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       (view.ox + geometry.originX * (view.zoom - 1)) + "px, " +
       (view.oy + geometry.originY * (view.zoom - 1)) + "px) scale(" + view.zoom + ")";
     canvas.style.transformOrigin = "top left";
-    const board = this.element?.querySelector?.("#forge-grid-canvas");
-    if (board) board.style.opacity = visible ? "0" : "1";
-    const image = this.element?.querySelector?.("#ff-grid-image");
-    if (image) image.style.opacity = visible ? "0" : "1";
-    canvas.style.transformOrigin = "top left";
   }
+
 
   _drawGenerationPreviewCells(cells) {
     const canvas = this.element?.querySelector?.("#forge-generation-preview-canvas");
@@ -4702,8 +4701,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           state = await gm.query(QUERY_REVEAL, payload, { timeout: 15000 });
         }
         this.constructor.updateSharedState(state);
-        const openedCell = state?.openedByMaterial?.[payload.material]?.[cell.x + "," + cell.y];
-        if (openedCell) this._drawCells([openedCell]);
+        const changedCells = clientFootprint.map(index => ({
+          x: index % GRID_SIZE,
+          y: Math.floor(index / GRID_SIZE)
+        })).map(coordinate =>
+          state?.openedByMaterial?.[payload.material]?.[coordinate.x + "," + coordinate.y]
+        ).filter(Boolean);
+        if (changedCells.length) this._drawCells(changedCells);
         else this._draw(canvas);
         this._updateLabels();
         recordForgeDiagnostic("reveal_request_completed", {
