@@ -65,7 +65,7 @@ test("legacy full grid migrates to sparse manual overrides", () => {
   };
   const migrated = plain(grid.normalizePrivateMap(legacy, "legacy-seed"));
   assert.deepEqual(Object.keys(migrated.overridesByMaterial.iron), ["3,4"]);
-  assert.equal(migrated.schemaVersion, 4);
+  assert.equal(migrated.schemaVersion, 5);
   assert.equal(migrated.seed, "legacy-seed");
   assert.equal(grid.getCellFromPrivateMap(migrated, "iron", 3, 4).result, "Custom");
   assert.deepEqual(
