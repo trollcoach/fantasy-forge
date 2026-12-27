@@ -2138,7 +2138,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this._lastActiveGM = nextId;
       if (isCurrentAuthority()) {
         ensurePrivateGrid()
-          .then(() => this.constructor.updateSharedState(getStoredPublicState()))
+          .then(map => this.constructor.updateSharedState(
+            getStoredPublicState(this._viewUserId || game.user.id, map)
+          ))
           .catch(notifyPrivateGridError);
       } else {
         schedulePublicStateRefresh();
@@ -2157,6 +2159,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._refreshBrushPalette = null;
     this._refreshMaterialPalette = null;
     this._brushStroke = null;
+    this._progressStroke = null;
+    this._progressBrushEnabled = false;
+    if (this.constructor.gmViewUserId === this._viewUserId) this.constructor.gmViewUserId = null;
     this._gmRevealAll = false;
     this._edit = false;
     this._gmGridCache = null;
@@ -2171,7 +2176,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const item = ITEMS.find(entry => entry.id === (this._item || ITEMS[0].id));
     const summary = this.element.querySelector("#forge-selection-summary");
     const count = this.element.querySelector("#forge-opened-count");
-    if (summary && material && item) summary.textContent = `Материал: ${material.label} · Предмет: ${item.label}`;
+    const viewedUser = isCurrentAuthority() ? game.users?.get(this._viewUserId || game.user.id) : game.user;
+    const viewerLabel = viewedUser?.name ? ` · Игрок: ${viewedUser.name}` : "";
+    if (summary && material && item) summary.textContent = `Материал: ${material.label} · Предмет: ${item.label}${viewerLabel}`;
     if (count) count.textContent = `Раскрыто клеток: ${Object.keys(this._opened()).length}`;
   }
   _updateZoomLabel() {
