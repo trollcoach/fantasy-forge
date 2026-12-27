@@ -12,6 +12,43 @@
 .forge-grid-selection label { display:flex; align-items:center; gap:7px; font-weight:600; }
 .forge-grid-selection select { min-width:125px; }
 #forge-selection-summary { opacity:.85; margin-left:auto; }
+.forge-gm-progress-view {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 12px;
+  padding:6px 8px;
+  border:1px solid var(--color-border-light-2);
+  border-radius:5px;
+}
+.forge-gm-progress-view label {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  font-weight:600;
+}
+.forge-gm-progress-view select { min-width:180px; }
+.forge-progress-copy {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+  align-items:end;
+  margin-top:8px;
+  padding:8px;
+  border:1px solid var(--color-border-light-2);
+  border-radius:5px;
+}
+.forge-progress-copy > strong,
+.forge-progress-copy > p { grid-column:1 / -1; }
+.forge-progress-copy label {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  min-width:0;
+  font-size:.86em;
+  font-weight:600;
+}
+.forge-progress-copy select { width:100%; min-width:0; }
 .forge-gm-editor { display:flex; flex-direction:column; gap:7px; padding:8px; border:1px solid var(--color-border-light-2); border-radius:5px; }
 .forge-editor-seed,.forge-editor-cell { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .forge-editor-seed label,.forge-editor-cell label { display:flex; align-items:center; gap:5px; font-weight:600; }
@@ -206,6 +243,14 @@
   border-radius: 4px;
   font-size: .82em;
 }
+.forge-palette-color-name {
+  flex:1 1 auto;
+  min-width:0;
+  width:100%;
+  height:25px;
+  padding:2px 5px;
+  font-size:.9em;
+}
 .forge-palette-color input[type="color"] {
   flex: 0 0 36px;
   width: 36px;
@@ -242,7 +287,8 @@
 .forge-pattern-library-controls select { width: 100%; min-width: 0; }
 #forge-pattern-library-status { grid-column: 1 / -1; }
 @media (max-width: 760px) {
-  .forge-pattern-library-controls { grid-template-columns: 1fr; }
+  .forge-pattern-library-controls,
+  .forge-progress-copy { grid-template-columns: 1fr; }
   .forge-palette-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
