@@ -2347,6 +2347,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._nav(canvas);
     this._bindCanvasPointer(canvas);
     this._bindWorkspaceFeedback();
+    this._bindSceneLayerHost();
     this._observeCanvasResize(canvas);
     this._updateLabels();
     this._watchActiveGM();
@@ -3112,12 +3113,19 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this._cameraPersistTimer = null;
       this._persistCamera(true);
     }
+    if (this._cameraDrawFrame != null) {
+      if (typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(this._cameraDrawFrame);
+      else window.clearTimeout(this._cameraDrawFrame);
+      this._cameraDrawFrame = null;
+    }
     if (this._ffFeedbackRoot && this._ffFeedbackHandler) {
       this._ffFeedbackRoot.removeEventListener("click", this._ffFeedbackHandler, true);
       this._ffFeedbackRoot = null;
       this._ffFeedbackHandler = null;
     }
     this._ffPointerCanvas = null;
+    this._ffSceneLayerHost = null;
+    this._ffSceneLayerSignature = null;
     if (this._gmWatchTimer) window.clearInterval(this._gmWatchTimer);
     this._gmWatchTimer = null;
     this._canvasResizeObserver?.disconnect();
@@ -3311,6 +3319,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
     const geometry = this._getGridGeometry(width, height);
+    this._syncSceneLayers(canvas, width, height, pixelWidth, pixelHeight, view, geometry);
 
     // Every shared cell edge is rounded once in physical pixels. Neighbouring
     // cells therefore meet exactly: no accumulated fractional-coordinate drift.
@@ -3351,6 +3360,62 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     this._updateZoomLabel();
+  }
+
+  _syncSceneLayers(canvas, width, height, pixelWidth, pixelHeight, view, geometry) {
+    const root = this.element?.querySelector?.("#ff-scene-layers");
+    if (!root) return;
+    const transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+    const image = root.querySelector("#ff-grid-image");
+    const overlay = root.querySelector("#ff-board-overlay");
+    const effects = root.querySelector("#ff-effects-canvas");
+    const applyBoardGeometry = element => {
+      if (!element) return;
+      const values = {
+        left: geometry.originX + "px",
+        top: geometry.originY + "px",
+        width: geometry.boardSize + "px",
+        height: geometry.boardSize + "px",
+        transform
+      };
+      for (const [key, value] of Object.entries(values)) {
+        if (element.style[key] !== value) element.style[key] = value;
+      }
+    };
+    applyBoardGeometry(image);
+    applyBoardGeometry(overlay);
+    if (effects) {
+      if (effects.width !== pixelWidth) effects.width = pixelWidth;
+      if (effects.height !== pixelHeight) effects.height = pixelHeight;
+    }
+    const signature = [width, height, view.zoom, view.ox, view.oy].join(":");
+    if (this._ffSceneLayerSignature !== signature) {
+      this._ffSceneLayerSignature = signature;
+      // Extensions can read the same camera and board geometry for image/effect alignment.
+      try {
+        Hooks.callAll("fantasyForge.sceneCameraUpdated", {
+          app: this, canvas, image, overlay, effects,
+          camera: normalizeCameraState(view),
+          geometry: { ...geometry },
+          viewport: { width, height }
+        });
+      } catch (error) {
+        recordForgeDiagnostic("scene_camera_hook_failed", { message: error?.message || String(error) }, "WARN");
+      }
+    }
+  }
+
+  _scheduleCameraDraw(canvas) {
+    if (this._cameraDrawFrame != null) return;
+    const draw = () => {
+      this._cameraDrawFrame = null;
+      if (canvas?.isConnected) this._draw(canvas);
+    };
+    if (typeof window.requestAnimationFrame === "function") {
+      this._cameraDrawFrame = window.requestAnimationFrame(draw);
+    } else {
+      this._cameraDrawFrame = window.setTimeout(draw, 16);
+    }
   }
 
   _bindCanvasPointer(canvas) {
@@ -3479,7 +3544,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (view.pan) {
         view.ox = view.originX + dx;
         view.oy = view.originY + dy;
-        this._draw(canvas);
+        this._scheduleCameraDraw(canvas);
       }
     };
 
@@ -3581,6 +3646,29 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
   }
 
+  _bindSceneLayerHost() {
+    const host = this.element?.querySelector?.("#ff-scene-layers");
+    if (!host || this._ffSceneLayerHost === host) return;
+    this._ffSceneLayerHost = host;
+    const layers = {
+      host,
+      image: host.querySelector('[data-ff-layer="image"]'),
+      material: host.querySelector('[data-ff-layer="material-mask"]'),
+      effects: host.querySelector('[data-ff-layer="effects"]'),
+      overlays: host.querySelector('[data-ff-layer="overlays"]'),
+      boardOverlay: host.querySelector("#ff-board-overlay")
+    };
+    try {
+      Hooks.callAll("fantasyForge.sceneLayersReady", { app: this, ...layers });
+      recordForgeDiagnostic("scene_layers_mounted", {
+        layerIds: ["image", "material-mask", "effects", "overlays"],
+        extensionHook: "fantasyForge.sceneLayersReady"
+      });
+    } catch (error) {
+      recordForgeDiagnostic("scene_layer_hook_failed", { message: error?.message || String(error) }, "WARN");
+    }
+  }
+
   _bindWorkspaceFeedback() {
     const root = this.element?.querySelector?.(".forge-grid-shell");
     if (!root || this._ffFeedbackRoot === root) return;
@@ -3589,10 +3677,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     this._ffFeedbackRoot = root;
     this._ffFeedbackHandler = event => {
-      const target = event.target?.closest?.("[data-ff-feedback]");
+      const target = event.target?.closest?.("button, [role='button'], .ff-tab-nav .item");
       if (!target || !root.contains(target)) return;
-      const type = target.dataset.ffFeedback || "action";
-      const action = target.dataset.ffAction || target.id || target.dataset.tab || "";
+      const type = target.dataset.ffFeedback || (target.matches(".ff-tab-nav .item") ? "tab" : "action");
+      const action = target.dataset.ffAction || target.id || target.dataset.tab || target.getAttribute("aria-label") || "";
       emitForgeUIFeedback(type, { action });
       if (type === "tab") {
         recordForgeDiagnostic("ui_workspace_tab_selected", { tab: target.dataset.tab || "" });
