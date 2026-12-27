@@ -119,3 +119,9 @@ The seed-generation and pattern-library reset checkbox is scoped to the currentl
 - The active GM query handler falls back to the world setting when an authenticated GM request omits a scope, so multiple GM clients consistently apply GM-only or GM+players behavior.
 - Add an integration regression test for a non-active GM opening a cell while the world scope is set to all profiles.
 
+## v0.2.19 — visible installed version badge
+
+- Show the installed Fantasy Forge version as a badge in the forge window header.
+- The badge is populated from Foundry's installed module metadata, which comes from the same version recorded in `module.json`; it is not a hardcoded string.
+- Add a regression test that checks the badge binding and manifest version together.
+

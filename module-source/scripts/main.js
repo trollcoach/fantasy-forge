@@ -1813,6 +1813,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     return {
       materials: MATERIALS, itemTypes: ITEMS,
+      moduleVersion: game.modules?.get?.(MODULE_ID)?.version || "unknown",
       openedCount: Object.keys(this._opened()).length,
       isGM: Boolean(game.user?.isGM),
       isActiveGM: isCurrentAuthority(),
