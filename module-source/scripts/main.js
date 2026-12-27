@@ -1625,6 +1625,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           const normalized = normalizeColorName(nameInput.value, index);
           nameInput.value = normalized;
           paletteNameDraft[index] = normalized;
+          colorInput.title = normalized + " · индекс " + index;
           persistColorName(index, normalized);
         });
 
@@ -2384,7 +2385,19 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (cell) this._paintProgressSegment(cell.x, cell.y);
         return;
       }
-      if (!view?.dragging) return;
+      if (!view?.dragging) {
+        const cell = this._eventToGridCell(event, canvas, width, height, view);
+        if (cell) {
+          const cells = isCurrentAuthority() && this._gmRevealAll
+            ? (this._gmGridCache?.cells ?? {})
+            : this._opened();
+          const revealed = cells[cell.x + "," + cell.y];
+          canvas.title = revealed
+            ? (revealed.colorName || "Цвет") + " · " + revealed.color + " · (" + cell.x + ", " + cell.y + ")"
+            : "Скрытая клетка · (" + cell.x + ", " + cell.y + ")";
+        }
+        return;
+      }
       const rect = canvas.getBoundingClientRect();
       const dx = event.clientX - rect.left - view.startX;
       const dy = event.clientY - rect.top - view.startY;
