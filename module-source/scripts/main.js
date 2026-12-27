@@ -1539,7 +1539,7 @@ function recordForgeDiagnostic(event, details = {}, level = "INFO") {
 function installDiagnosticsCapture() {
   if (diagnosticsCaptureInstalled || !window?.addEventListener || typeof console !== "object") return false;
   diagnosticsCaptureInstalled = true;
-  for (const level of ["debug", "info", "warn", "error", "log"]) {
+  for (const level of ["debug", "info", "warn", "error", "log", "trace", "table", "dir"]) {
     const original = console[level];
     if (typeof original !== "function") continue;
     try {
@@ -1553,16 +1553,30 @@ function installDiagnosticsCapture() {
   }
   window.addEventListener("error", event => {
     pushDiagnosticEntry("ERROR", "window.error", [{
-      message: event?.message || "Uncaught window error",
-      filename: event?.filename || "",
+      message: event?.message || "Uncaught window/resource error",
+      filename: event?.filename || event?.target?.src || event?.target?.href || "",
       line: event?.lineno || 0,
       column: event?.colno || 0,
+      target: event?.target?.tagName || "",
       error: event?.error || null
     }]);
-  });
+  }, true);
   window.addEventListener("unhandledrejection", event => {
     pushDiagnosticEntry("ERROR", "window.unhandledrejection", [{
       reason: event?.reason || "Unhandled promise rejection"
+    }]);
+  });
+  window.addEventListener("rejectionhandled", event => {
+    pushDiagnosticEntry("WARN", "window.rejectionhandled", [{
+      reason: event?.reason || "Previously unhandled rejection was handled"
+    }]);
+  });
+  window.addEventListener("securitypolicyviolation", event => {
+    pushDiagnosticEntry("ERROR", "window.securitypolicyviolation", [{
+      directive: event?.effectiveDirective || "",
+      blockedURI: event?.blockedURI || "",
+      sourceFile: event?.sourceFile || "",
+      line: event?.lineNumber || 0
     }]);
   });
   pushDiagnosticEntry("INFO", "fantasy-forge.diagnostics", ["Browser console and global error capture installed."]);
