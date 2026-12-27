@@ -1273,7 +1273,7 @@ test("one-click diagnostic download is wired for player and GM application rende
 
 
 
-test("GM reveal query targets GM profiles or every world profile according to scope", async () => {
+test("GM reveal targets the viewed profile or all profiles only when explicitly selected", async () => {
   const runtime = createRuntimeHarness();
   runtime.addUser({ id: "gm-2", active: false, isGM: true, isBanned: false });
   runtime.addUser({ id: "player-2", active: false, isGM: false, isBanned: false });
@@ -1281,17 +1281,21 @@ test("GM reveal query targets GM profiles or every world profile according to sc
   const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
   const gm = runtime.game.users.get("gm-1");
 
-  await reveal({ x: 4, y: 5, material: "iron", scope: "gm" }, {}, gm);
+  await reveal({
+    x: 4, y: 5, material: "iron", scope: "selected", targetUserId: "player-1"
+  }, {}, gm);
   let map = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
-  assert.deepEqual(map.progressByUser["gm-1"].iron, [504]);
-  assert.deepEqual(map.progressByUser["gm-2"].iron, [504]);
-  assert.equal(map.progressByUser["player-1"], undefined);
+  assert.deepEqual(plain(map.progressByUser["player-1"].iron), [504]);
+  assert.equal(map.progressByUser["gm-1"], undefined);
+  assert.equal(map.progressByUser["gm-2"], undefined);
   assert.equal(map.progressByUser["player-2"], undefined);
 
-  await reveal({ x: 7, y: 8, material: "iron", scope: "all" }, {}, gm);
+  await reveal({
+    x: 7, y: 8, material: "iron", scope: "all", targetUserId: "player-1"
+  }, {}, gm);
   map = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
   for (const id of ["gm-1", "gm-2", "player-1", "player-2"]) {
-    assert.deepEqual(plain(map.progressByUser[id].iron), id === "gm-1" || id === "gm-2"
+    assert.deepEqual(plain(map.progressByUser[id].iron), id === "player-1"
       ? [504, 807] : [807]);
   }
 });
