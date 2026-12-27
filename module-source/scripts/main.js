@@ -1293,7 +1293,7 @@ async function requestPublicStateFromGM() {
 async function refreshPublicState() {
   if (isCurrentAuthority()) {
     const map = await ensurePrivateGrid();
-    const app = Object.values(ui.windows ?? {}).find(entry => entry instanceof ForgeGridApp);
+    const app = Object.values(ui.windows ?? {}).find(isForgeGridApplication);
     const viewedUserId = app?._viewUserId || game.user.id;
     const state = getStoredPublicState(viewedUserId, map);
     ForgeGridApp.updateSharedState(state);
@@ -3128,6 +3128,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._ffPointerCanvas = null;
     this._ffSceneLayerHost = null;
     this._ffSceneLayerSignature = null;
+    if (this._sceneCameraNotifyTimer) {
+      window.clearTimeout(this._sceneCameraNotifyTimer);
+      this._sceneCameraNotifyTimer = null;
+    }
     if (this._gmWatchTimer) window.clearInterval(this._gmWatchTimer);
     this._gmWatchTimer = null;
     this._canvasResizeObserver?.disconnect();
@@ -3413,17 +3417,24 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const signature = [width, height, view.zoom, view.ox, view.oy].join(":");
     if (this._ffSceneLayerSignature !== signature) {
       this._ffSceneLayerSignature = signature;
-      // Extensions can read the same camera and board geometry for image/effect alignment.
-      try {
-        Hooks.callAll("fantasyForge.sceneCameraUpdated", {
-          app: this, canvas, image, overlay, effects,
-          camera: normalizeCameraState(view),
-          geometry: { ...geometry },
-          viewport: { width, height }
-        });
-      } catch (error) {
-        recordForgeDiagnostic("scene_camera_hook_failed", { message: error?.message || String(error) }, "WARN");
-      }
+      // Notify extensions after camera motion settles. Their scene layers already
+      // share the DOM transform and do not need per-pointermove callbacks.
+      if (this._sceneCameraNotifyTimer) window.clearTimeout(this._sceneCameraNotifyTimer);
+      const payload = {
+        app: this, canvas, image, overlay, effects,
+        camera: normalizeCameraState(view),
+        geometry: { ...geometry },
+        viewport: { width, height }
+      };
+      this._sceneCameraNotifyTimer = window.setTimeout(() => {
+        this._sceneCameraNotifyTimer = null;
+        if (!this.element?.isConnected) return;
+        try {
+          Hooks.callAll("fantasyForge.sceneCameraUpdated", payload);
+        } catch (error) {
+          recordForgeDiagnostic("scene_camera_hook_failed", { message: error?.message || String(error) }, "WARN");
+        }
+      }, 100);
     }
   }
 
@@ -4015,8 +4026,12 @@ window.FantasyForge = {
   },
   ui: {
     themes: [...UI_THEMES],
+    normalizeCameraState,
+    isForgeGridApplication,
     feedbackHook: "fantasyForge.uiFeedback",
-    sceneLayers: ["image", "material-mask", "effects", "overlays"]
+    sceneLayers: ["image", "material-mask", "effects", "overlays"],
+    sceneLayersReadyHook: "fantasyForge.sceneLayersReady",
+    sceneCameraUpdatedHook: "fantasyForge.sceneCameraUpdated"
   },
   diagnostics: {
     redactDiagnosticString, serializeDiagnosticValue, buildDiagnosticsBundle,
