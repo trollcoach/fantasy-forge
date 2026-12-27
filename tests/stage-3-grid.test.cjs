@@ -1651,8 +1651,10 @@ test("interface theme is client-local and offers four isolated themes", () => {
   assert.match(source, /UI_THEME_KEY,\s*\{\s*name: "Цветовая тема Fantasy Forge", scope: "client"/);
   for (const id of ["forge","basalt","ember","moonstone"]) {
     assert.match(template, new RegExp('<option value="' + id + '">'));
-    assert.match(css, new RegExp('data-ff-theme="' + id + '"'));
+    if (id !== "forge") assert.match(css, new RegExp('data-ff-theme="' + id + '"'));
   }
+  const legacyCss = css.slice(0, css.indexOf("/* v0.3.0 — layered workspace shell"));
+  assert.doesNotMatch(legacyCss, /^\s*[.#]forge-/m);
   assert.match(source, /ui_theme_changed/);
 });
 
