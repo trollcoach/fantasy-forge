@@ -3,6 +3,7 @@ const SOCKET = `module.${MODULE_ID}`;
 const STATE_KEY = "sharedGridState";
 const SEED_KEY = "gmPrivateGridSeed";
 const MAP_KEY = "gmPrivateGridData";
+const GM_OPEN_SCOPE_KEY = "gmOpenScope";
 const GRID_SIZE = 100;
 const GRID_CELLS = GRID_SIZE * GRID_SIZE;
 const PRIVATE_SCHEMA_VERSION = 5;
@@ -230,6 +231,68 @@ function setUserProgressCells(privateMap, userId, materialId, rawIndices, action
     map: { ...normalized, progressByUser: nextProgress, progressRevision: normalized.progressRevision + 1 },
     changed: true
   };
+}
+function setProgressForUsers(privateMap, userIds, materialId, rawIndices, action = "open") {
+  if (!privateMap || !getMaterial(materialId) || !["open", "close"].includes(action)) {
+    throw new Error("Некорректные параметры массового изменения прогресса.");
+  }
+  const normalized = normalizePrivateMap(privateMap, getMaterialSeed(privateMap, materialId));
+  const ids = [...new Set((Array.isArray(userIds) ? userIds : []).map(normalizeUserId).filter(Boolean))];
+  const indices = normalizeProgressIndices(rawIndices);
+  if (!ids.length || !indices.length) return { map: normalized, changed: false, affectedUsers: [] };
+
+  const nextProgress = { ...normalized.progressByUser };
+  let changed = false;
+  for (const userId of ids) {
+    const currentUser = nextProgress[userId] ?? {};
+    const current = new Set(normalizeProgressIndices(currentUser[materialId]));
+    let userChanged = false;
+    for (const index of indices) {
+      if (action === "open" && !current.has(index)) {
+        current.add(index);
+        userChanged = true;
+      } else if (action === "close" && current.delete(index)) {
+        userChanged = true;
+      }
+    }
+    if (!userChanged) continue;
+
+    changed = true;
+    const nextMaterials = { ...currentUser };
+    const nextIndices = [...current].sort((a, b) => a - b);
+    if (nextIndices.length) nextMaterials[materialId] = nextIndices;
+    else delete nextMaterials[materialId];
+    if (Object.keys(nextMaterials).length) nextProgress[userId] = nextMaterials;
+    else delete nextProgress[userId];
+  }
+  if (!changed) return { map: normalized, changed: false, affectedUsers: ids };
+  return {
+    map: {
+      ...normalized,
+      progressByUser: nextProgress,
+      progressRevision: normalized.progressRevision + 1
+    },
+    changed: true,
+    affectedUsers: ids
+  };
+}
+function buildPlayersProgressOverlay(privateMap, materialId, users = []) {
+  if (!privateMap || !getMaterial(materialId)) return {};
+  const playerIds = new Set(
+    (Array.isArray(users) ? users : [])
+      .filter(user => user && !user.isGM && !user.isBanned)
+      .map(user => normalizeUserId(user.id))
+      .filter(Boolean)
+  );
+  const counts = {};
+  for (const [userId, materials] of Object.entries(privateMap.progressByUser ?? {})) {
+    if (!playerIds.has(userId)) continue;
+    for (const index of normalizeProgressIndices(materials?.[materialId])) {
+      const key = (index % GRID_SIZE) + "," + Math.floor(index / GRID_SIZE);
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+  }
+  return counts;
 }
 function copyUserProgress(privateMap, sourceUserId, targetUserId) {
   const sourceId = normalizeUserId(sourceUserId), targetId = normalizeUserId(targetUserId);
@@ -1067,11 +1130,20 @@ function assertValidRequester(user) {
   }
   return user;
 }
-function getWorldUserIds() {
-  const users = game.users?.contents
+function getWorldUsers() {
+  return game.users?.contents
     ? Array.from(game.users.contents)
     : game.users ? Array.from(game.users) : [];
-  return users.filter(user => user && !user.isBanned).map(user => user.id).filter(Boolean);
+}
+function getWorldUserIds() {
+  return getWorldUsers().filter(user => user && !user.isBanned).map(user => user.id).filter(Boolean);
+}
+function getProgressScopeUserIds(scope) {
+  const users = getWorldUsers().filter(user => user && user.active !== false && !user.isBanned);
+  const selected = scope === "all"
+    ? users
+    : users.filter(user => user.isGM);
+  return [...new Set(selected.map(user => normalizeUserId(user.id)).filter(Boolean))];
 }
 function getStoredPublicState(userId = game.user?.id, privateMap = privateGridCache) {
   return buildUserProgressView(privateMap, userId);
@@ -2838,7 +2910,8 @@ window.FantasyForge = {
     normalizePatternLibrary, savePatternToLibrary, applyLibraryPatternToMaterial, deletePatternFromLibrary,
     normalizeColorName, normalizeMaterialColorNames, getMaterialColorName, getMaterialColorNames, setMaterialColorName,
     normalizeUserId, normalizeProgressIndices, normalizeProgressByUser,
-    countUserProgressCells, countAllProgressCells, setUserProgressCells, copyUserProgress,
+    countUserProgressCells, countAllProgressCells, setUserProgressCells, setProgressForUsers,
+    buildPlayersProgressOverlay, copyUserProgress,
     resetUserProgressForMaterial, migrateLegacySharedProgress, buildUserProgressView,
     replaceMaterialGrid, sameMaterialGridDefinition, rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
