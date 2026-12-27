@@ -625,45 +625,45 @@ function getPatchColorIndex(seed, materialId, x, y, settings = GENERATION_DEFAUL
   return createPatchColorResolver(seed, materialId, settings)(x, y);
 }
 
-function renderPatternPreview(canvas, seed, materialId, rawSettings, rawPalette) {
+function renderPatternPreview(canvas, seed, materialId, rawSettings, rawPalette, rawOverrides = null) {
   if (!canvas || !getMaterial(materialId)) return null;
   const settings = normalizeGenerationSettings(rawSettings);
-  const material = getMaterial(materialId);
   const palette = normalizeMaterialPalette(materialId, rawPalette, settings.colorCount);
-  const cssSize = Math.max(180, Math.min(360, canvas.clientWidth || 300));
-  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const overrides = isPlainObject(rawOverrides) ? rawOverrides : {};
+  const cssSize = Math.max(180, Math.min(600, canvas.clientWidth || 300));
+  const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
   const pixelSize = Math.round(cssSize * dpr);
   if (canvas.width !== pixelSize) canvas.width = pixelSize;
   if (canvas.height !== pixelSize) canvas.height = pixelSize;
-
   const context = canvas.getContext("2d");
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.clearRect(0, 0, pixelSize, pixelSize);
   context.fillStyle = "#20232a";
   context.fillRect(0, 0, pixelSize, pixelSize);
   context.imageSmoothingEnabled = false;
-
   const resolveColor = createPatchColorResolver(seed, materialId, settings);
   for (let y = 0; y < GRID_SIZE; y++) {
     const top = Math.round(y * pixelSize / GRID_SIZE);
     const bottom = Math.round((y + 1) * pixelSize / GRID_SIZE);
     for (let x = 0; x < GRID_SIZE; x++) {
+      const key = x + "," + y;
+      const rawIndex = overrides[key];
+      const index = Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < palette.length
+        ? rawIndex : resolveColor(x, y);
       const left = Math.round(x * pixelSize / GRID_SIZE);
       const right = Math.round((x + 1) * pixelSize / GRID_SIZE);
-      context.fillStyle = palette[resolveColor(x, y)];
+      context.fillStyle = palette[index];
       context.fillRect(left, top, right - left, bottom - top);
     }
   }
-
   context.fillStyle = "rgba(255,255,255,.16)";
   for (let index = 0; index <= GRID_SIZE; index++) {
     const edge = Math.round(index * pixelSize / GRID_SIZE);
     context.fillRect(edge, 0, 1, pixelSize);
     context.fillRect(0, edge, pixelSize, 1);
   }
-  return { seed, materialId, settings };
+  return { seed, materialId, settings, overridesCount: Object.keys(overrides).length };
 }
-
 function generateCell(seed, materialId, x, y, generationSettings = GENERATION_DEFAULTS, colorResolver = null) {
   const material = getMaterial(materialId);
   if (!material || !Number.isInteger(x) || !Number.isInteger(y) ||
@@ -990,6 +990,30 @@ function replaceMaterialGrid(privateMap, materialId, options = {}) {
   };
   return { map: normalizePrivateMap(nextMap, seed), changed };
 }
+function applyGenerationPreviewOverrides(privateMap, materialId, rawOverrides) {
+  if (!privateMap || !getMaterial(materialId) || !isPlainObject(rawOverrides)) return privateMap;
+  const entries = Object.entries(rawOverrides).filter(([key, colorIndex]) => {
+    const match = /^(\\d{1,3}),(\\d{1,3})$/.exec(key);
+    return Boolean(match && Number(match[1]) < GRID_SIZE && Number(match[2]) < GRID_SIZE &&
+      Number.isInteger(colorIndex));
+  });
+  if (!entries.length) return privateMap;
+  const palette = getMaterialPalette(privateMap, materialId);
+  const resolver = createPatchColorResolver(getMaterialSeed(privateMap, materialId), materialId,
+    { ...getMaterialGeneration(privateMap, materialId), palette });
+  const overrides = { ...(privateMap.overridesByMaterial?.[materialId] ?? {}) };
+  for (const [key, rawIndex] of entries) {
+    const colorIndex = Math.round(clampNumber(rawIndex, 0, 0, palette.length - 1, 1));
+    const [x, y] = key.split(",").map(Number);
+    const cell = getCellFromPrivateMap(privateMap, materialId, x, y, resolver, palette);
+    if (cell) overrides[key] = { ...cell, color: palette[colorIndex], colorIndex, manual: true };
+  }
+  return normalizePrivateMap({
+    ...privateMap,
+    overridesByMaterial: { ...(privateMap.overridesByMaterial ?? {}), [materialId]: overrides }
+  }, getMaterialSeed(privateMap, materialId));
+}
+
 function rebuildOpenedCellsForMaterial(rawState, privateMap, materialId) {
   const state = sanitizePublicState(rawState);
   if (!getMaterial(materialId) || !privateMap) return state;
