@@ -65,7 +65,8 @@
           </div>
           <canvas id="forge-grid-canvas" class="ff-scene-layer ff-material-layer" data-ff-layer="material-mask" aria-label="Сетка кузницы"></canvas>
           <canvas id="ff-effects-canvas" class="ff-scene-layer ff-effects-layer" data-ff-layer="effects" aria-hidden="true"></canvas>
-          <canvas id="forge-generation-preview-canvas" class="ff-generation-preview-layer" width="300" height="300" aria-label="Предпросмотр генерации на основной сетке" hidden></canvas>
+          <canvas id="forge-generation-preview-canvas" class="ff-generation-preview-layer" width="600" height="600" aria-label="Редактируемый предпросмотр генерации на основной сетке" hidden></canvas>
+          <canvas id="forge-tool-test-canvas" class="ff-tool-test-layer" width="600" height="600" aria-label="Предпросмотр формы кузнечного инструмента" hidden></canvas>
           <div id="ff-overlay-layer" class="ff-scene-layer ff-overlay-layer" data-ff-layer="overlays" aria-hidden="true">
             <div id="ff-board-overlay" class="ff-board-overlay"></div>
           </div>
@@ -214,7 +215,17 @@
                   <button id="forge-preview-refresh" class="ff-primary-button" type="button">Показать / обновить на сетке</button>
                   <button id="forge-preview-hide" type="button">Скрыть предпросмотр</button>
                 </div>
-                <p class="forge-editor-help">Образец накладывается непосредственно на большую сетку слева. Камера, масштаб и перемещение остаются общими; скрытые данные не изменяются.</p>
+                <div class="forge-preview-brush-controls">
+                  <label>Цвет кисти (индекс)
+                    <input id="forge-preview-brush-index" type="number" min="0" max="9999" step="1" value="0">
+                  </label>
+                  <label>Размер кисти
+                    <input id="forge-preview-brush-size" type="number" min="1" max="15" step="1" value="1">
+                  </label>
+                  <button id="forge-preview-brush-toggle" type="button" aria-pressed="false">Кисть предпросмотра ВЫКЛ</button>
+                  <button id="forge-preview-brush-clear" type="button">Очистить ручные мазки</button>
+                </div>
+                <p class="forge-editor-help">В режиме предпросмотра обычная сетка скрывается, а её место занимает редактируемый черновик. ПКМ перемещает камеру; ЛКМ при включённой кисти рисует выбранным индексом цвета. «Сгенерировать сетку» сохранит рисунок вместе с ручными мазками.</p>
               </div>
             </div>
                     </div>
@@ -340,6 +351,15 @@
                       <button id="forge-custom-tool-create" type="button">＋ Создать инструмент</button>
                       <button id="forge-custom-tool-save" class="ff-primary-button" type="button">Сохранить форму</button>
                       <button id="forge-custom-tool-delete" type="button" hidden>Удалить инструмент</button>
+                    </div>
+                    <div class="forge-tool-test-controls">
+                      <div class="forge-tool-test-heading"><strong>Тест формы на сетке GM</strong><span>Проверка черновика без изменения прогресса игроков</span></div>
+                      <label>Тестовое мастерство
+                        <input id="forge-tool-test-mastery" type="range" min="1" max="10" step="1" value="1">
+                        <output id="forge-tool-test-mastery-value">1 / 10</output>
+                      </label>
+                      <button id="forge-tool-test-toggle" type="button" aria-pressed="false">Включить тест на сетке</button>
+                      <p id="forge-tool-test-status" class="ff-help">Наведись на клетку, чтобы увидеть форму. ЛКМ закрепляет центр, ПКМ перемещает сетку. Тест ничего не открывает и не сохраняет.</p>
                     </div>
                     <p class="ff-help">Инструмент хранит собственную матрицу смещений. В профиле игрока GM назначает инструмент и уровень мастерства. Мастерство масштабирует размер воздействия, но не подменяет форму инструмента.</p>
                   </section>
