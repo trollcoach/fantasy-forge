@@ -8,6 +8,10 @@ const source = fs.readFileSync(
   path.join(__dirname, "../module-source/scripts/main.js"),
   "utf8"
 );
+const template = fs.readFileSync(
+  path.join(__dirname, "../module-source/templates/grid.hbs"),
+  "utf8"
+);
 const sandbox = {
   Hooks: { once() {}, on() {} },
   CONFIG: { queries: {} },
@@ -26,6 +30,7 @@ const sandbox = {
 vm.createContext(sandbox);
 vm.runInContext(source, sandbox, { filename: "main.js" });
 const grid = sandbox.window.FantasyForge.grid;
+const diagnostics = sandbox.window.FantasyForge.diagnostics;
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test("same seed and coordinate always produce the same result", () => {
@@ -1221,7 +1226,7 @@ test("overlay refresh runs when another player's profile changes while GM views 
 });
 
 test("diagnostics serialization redacts seeds, tokens, private progress and nested secrets", () => {
-  const sanitized = plain(grid.diagnostics.serializeDiagnosticValue({
+  const sanitized = plain(diagnostics.serializeDiagnosticValue({
     seed: "sensitive-seed",
     token: "secret-token",
     progressByUser: { player: { iron: [1, 2] } },
@@ -1234,7 +1239,7 @@ test("diagnostics serialization redacts seeds, tokens, private progress and nest
   assert.equal(sanitized.nested.password, "[REDACTED]");
   assert.equal(sanitized.nested.visible, "safe");
   assert.equal(sanitized.visible, "kept");
-  assert.match(grid.diagnostics.redactDiagnosticString("seed=abc123"), /seed=\[REDACTED\]/);
+  assert.match(diagnostics.redactDiagnosticString("seed=abc123"), /seed=\[REDACTED\]/);
 });
 
 test("generator commits current settings even when its visual preview signature is stale", () => {
@@ -1245,7 +1250,7 @@ test("generator commits current settings even when its visual preview signature 
 });
 
 test("one-click diagnostic download is wired for player and GM application renders", () => {
-  assert.match(source, /id="forge-diagnostics-export-btn"/);
+  assert.match(template, /id="forge-diagnostics-export-btn"/);
   assert.match(source, /diagnosticsExportButton\.onclick = \(\) => downloadDiagnosticsBundle\(this\)/);
   assert.match(source, /window\.addEventListener\("unhandledrejection"/);
   assert.match(source, /window\.addEventListener\("error"/);
