@@ -3880,6 +3880,140 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.style.transformOrigin = "top left";
   }
 
+  _drawGenerationPreviewCells(cells) {
+    const canvas = this.element?.querySelector?.("#forge-generation-preview-canvas");
+    const state = this._generationDraftState;
+    const palette = this._generationPreviewPalette;
+    if (!canvas || canvas.hidden || !state || !Array.isArray(cells) || !palette?.length) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const width = canvas.width, height = canvas.height;
+    const cellWidth = width / GRID_SIZE, cellHeight = height / GRID_SIZE;
+    for (const cell of cells) {
+      if (!Number.isInteger(cell?.x) || !Number.isInteger(cell?.y) ||
+          cell.x < 0 || cell.y < 0 || cell.x >= GRID_SIZE || cell.y >= GRID_SIZE) continue;
+      const index = state.overrides[cell.x + "," + cell.y];
+      if (!Number.isInteger(index) || index < 0 || index >= palette.length) continue;
+      const left = Math.round(cell.x * cellWidth);
+      const top = Math.round(cell.y * cellHeight);
+      const right = Math.round((cell.x + 1) * cellWidth);
+      const bottom = Math.round((cell.y + 1) * cellHeight);
+      context.fillStyle = palette[index];
+      context.fillRect(left, top, right - left, bottom - top);
+      context.strokeStyle = "rgba(255,255,255,.16)";
+      context.lineWidth = 1;
+      context.strokeRect(left + .5, top + .5, Math.max(0, right - left - 1), Math.max(0, bottom - top - 1));
+    }
+  }
+
+  _beginGenerationPreviewStroke(x, y) {
+    if (!this._generationPreviewVisible || !this._generationPreviewBrushEnabled ||
+        !this._generationDraftState || !this._generationPreviewPalette?.length) return;
+    this._generationPreviewStroke = {
+      last: null,
+      colorIndex: Math.round(clampNumber(this._generationPreviewBrushIndex, 0, 0,
+        this._generationPreviewPalette.length - 1, 1)),
+      brushSize: Math.round(clampNumber(this._generationPreviewBrushSize, 1, 1, 15, 1)),
+      changed: new Map()
+    };
+    this._paintGenerationPreviewSegment(x, y);
+  }
+
+  _paintGenerationPreviewSegment(x, y) {
+    const stroke = this._generationPreviewStroke;
+    const draft = this._generationDraftState;
+    if (!stroke || !draft) return;
+    const paintAt = (cx, cy) => {
+      const start = -Math.floor((stroke.brushSize - 1) / 2);
+      for (let dy = 0; dy < stroke.brushSize; dy++) {
+        for (let dx = 0; dx < stroke.brushSize; dx++) {
+          const px = cx + start + dx, py = cy + start + dy;
+          if (px < 0 || py < 0 || px >= GRID_SIZE || py >= GRID_SIZE) continue;
+          const key = px + "," + py;
+          draft.overrides[key] = stroke.colorIndex;
+          stroke.changed.set(key, { x: px, y: py });
+        }
+      }
+    };
+    if (!stroke.last) paintAt(x, y);
+    else {
+      const dx = x - stroke.last.x, dy = y - stroke.last.y;
+      const steps = Math.max(Math.abs(dx), Math.abs(dy));
+      for (let step = 1; step <= Math.max(1, steps); step++) {
+        paintAt(
+          Math.round(stroke.last.x + dx * step / Math.max(1, steps)),
+          Math.round(stroke.last.y + dy * step / Math.max(1, steps))
+        );
+      }
+    }
+    stroke.last = { x, y };
+    this._drawGenerationPreviewCells([...stroke.changed.values()]);
+  }
+
+  _finishGenerationPreviewStroke() {
+    const stroke = this._generationPreviewStroke;
+    this._generationPreviewStroke = null;
+    if (!stroke?.changed?.size) return;
+    recordForgeDiagnostic("generation_preview_stroke", {
+      materialId: this._generationDraftState?.materialId || this._material,
+      changedCells: stroke.changed.size,
+      colorIndex: stroke.colorIndex,
+      brushSize: stroke.brushSize
+    });
+  }
+
+  _drawGMToolTestOverlay() {
+    const canvas = this.element?.querySelector?.("#forge-tool-test-canvas");
+    if (!canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    if (canvas.width !== 600) canvas.width = 600;
+    if (canvas.height !== 600) canvas.height = 600;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    if (!this._gmToolTestEnabled || !this._gmToolTestCenter) return;
+    const pattern = this._customToolDraftState?.pattern || DEFAULT_FORGE_TOOL.pattern;
+    const mastery = Math.round(clampNumber(this._gmToolTestMastery, 1, 1, 10, 1));
+    const footprint = scaleForgeToolPattern(pattern, mastery);
+    const center = this._gmToolTestCenter;
+    const cellSize = canvas.width / GRID_SIZE;
+    let visibleCells = 0;
+    for (const [dx, dy] of footprint) {
+      const x = center.x + dx, y = center.y + dy;
+      if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) continue;
+      visibleCells++;
+      const left = Math.round(x * cellSize), top = Math.round(y * cellSize);
+      const right = Math.round((x + 1) * cellSize), bottom = Math.round((y + 1) * cellSize);
+      context.fillStyle = (dx === 0 && dy === 0) ? "rgba(255,220,130,.72)" : "rgba(77,205,225,.46)";
+      context.fillRect(left, top, right - left, bottom - top);
+      context.strokeStyle = "rgba(255,255,255,.95)";
+      context.lineWidth = 1.5;
+      context.strokeRect(left + .75, top + .75, Math.max(0, right - left - 1.5), Math.max(0, bottom - top - 1.5));
+    }
+    const status = this.element?.querySelector?.("#forge-tool-test-status");
+    if (status) {
+      const toolName = this._customToolDraftState?.name || DEFAULT_FORGE_TOOL.name;
+      status.textContent = toolName + " · мастерство " + mastery + " · клеток: " + visibleCells +
+        " · центр (" + center.x + ", " + center.y + "). Тест не меняет прогресс.";
+    }
+  }
+
+  _syncToolTestControls() {
+    const button = this.element?.querySelector?.("#forge-tool-test-toggle");
+    const mastery = this.element?.querySelector?.("#forge-tool-test-mastery");
+    const output = this.element?.querySelector?.("#forge-tool-test-mastery-value");
+    if (mastery) {
+      mastery.value = String(this._gmToolTestMastery || 1);
+      mastery.disabled = !this._gmToolTestEnabled;
+    }
+    if (output) output.textContent = String(this._gmToolTestMastery || 1) + " / 10";
+    if (button) {
+      button.textContent = this._gmToolTestEnabled ? "Выключить тест формы" : "Включить тест на сетке";
+      button.classList.toggle("is-active", Boolean(this._gmToolTestEnabled));
+      button.setAttribute("aria-pressed", String(Boolean(this._gmToolTestEnabled)));
+    }
+    this._drawGMToolTestOverlay();
+  }
+
   _getGridGeometry(width, height) {
     return getSquareGridGeometry(width, height);
   }
