@@ -533,6 +533,7 @@ function generateCell(seed, materialId, x, y, generationSettings = GENERATION_DE
   const item = ITEMS[itemIndex];
   return {
     x, y, color: palette[colorIndex], colorIndex,
+    colorName: normalizeColorName("", colorIndex),
     result: material.label + ": " + item.label, itemType: item.id
   };
 }
@@ -544,6 +545,9 @@ function normalizeCell(cell, materialId, x, y, paletteLength = MAX_COLOR_COUNT) 
     x, y,
     color: safeColor(cell.color, material.palette[0]),
     colorIndex: Number.isInteger(cell.colorIndex) && cell.colorIndex >= 0 && cell.colorIndex < paletteLength ? cell.colorIndex : null,
+    colorName: typeof cell.colorName === "string"
+      ? normalizeColorName(cell.colorName, Number.isInteger(cell.colorIndex) ? cell.colorIndex : 0)
+      : normalizeColorName("", Number.isInteger(cell.colorIndex) ? cell.colorIndex : 0),
     result: String(cell.result ?? "").slice(0, 160),
     itemType: isValidItemType(cell.itemType) ? cell.itemType : ITEMS[0].id
   };
@@ -920,13 +924,20 @@ function getCellFromPrivateMap(privateMap, materialId, x, y, colorResolver = nul
   const override = privateMap.overridesByMaterial?.[materialId]?.[key];
   if (override) {
     const cell = normalizeCell(override, materialId, x, y, palette.length);
-    if (cell && Number.isInteger(cell.colorIndex)) cell.color = palette[cell.colorIndex];
+    if (cell && Number.isInteger(cell.colorIndex)) {
+      cell.color = palette[cell.colorIndex];
+      cell.colorName = getMaterialColorName(privateMap, materialId, cell.colorIndex);
+    }
     return cell;
   }
-  return generateCell(
+  const cell = generateCell(
     getMaterialSeed(privateMap, materialId), materialId, x, y,
     { ...getMaterialGeneration(privateMap, materialId), palette }, colorResolver
   );
+  if (cell && Number.isInteger(cell.colorIndex)) {
+    cell.colorName = getMaterialColorName(privateMap, materialId, cell.colorIndex);
+  }
+  return cell;
 }
 
 function buildPrivateGridSnapshot(privateMap, materialId) {
@@ -945,9 +956,15 @@ function buildPrivateGridSnapshot(privateMap, materialId) {
       let cell;
       if (override) {
         cell = normalizeCell(override, materialId, x, y, palette.length);
-        if (cell && Number.isInteger(cell.colorIndex)) cell.color = palette[cell.colorIndex];
+        if (cell && Number.isInteger(cell.colorIndex)) {
+          cell.color = palette[cell.colorIndex];
+          cell.colorName = getMaterialColorName(privateMap, materialId, cell.colorIndex);
+        }
       } else {
         cell = generateCell(materialSeed, materialId, x, y, settings, resolver);
+        if (cell && Number.isInteger(cell.colorIndex)) {
+          cell.colorName = getMaterialColorName(privateMap, materialId, cell.colorIndex);
+        }
       }
       if (cell) cells[key] = cell;
     }
