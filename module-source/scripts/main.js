@@ -3126,6 +3126,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this._ffFeedbackHandler = null;
     }
     this._ffPointerCanvas = null;
+    if (this._suppressCanvasClickTimer) {
+      window.clearTimeout(this._suppressCanvasClickTimer);
+      this._suppressCanvasClickTimer = null;
+    }
+    this._suppressNextCanvasClick = false;
     this._ffSceneLayerHost = null;
     this._ffSceneLayerSignature = null;
     if (this._sceneCameraNotifyTimer) {
@@ -3587,8 +3592,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (event?.pointerId != null && view.pointerId != null && event.pointerId !== view.pointerId) return;
       const completedPan = Boolean(view.dragging && view.pan);
       const finalX = view.ox, finalY = view.oy;
+      const wasPointerUp = event?.type === "pointerup";
       view.dragging = false;
       view.pointerId = null;
+      if (!wasPointerUp) view.pan = false;
       canvas.classList.remove("ff-is-dragging");
       if (view.brushPainting) {
         view.brushPainting = false;
@@ -3599,6 +3606,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._finishProgressStroke();
       }
       if (completedPan) {
+        this._suppressNextCanvasClick = true;
+        if (this._suppressCanvasClickTimer) window.clearTimeout(this._suppressCanvasClickTimer);
+        this._suppressCanvasClickTimer = window.setTimeout(() => {
+          this._suppressCanvasClickTimer = null;
+          this._suppressNextCanvasClick = false;
+        }, 0);
         this._persistCamera();
         recordForgeDiagnostic("canvas_pan_completed", {
           materialId: this._material || MATERIALS[0].id,
@@ -3619,6 +3632,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const view = this.constructor.viewState.get(this);
       if (view?.brushPainting || view?.progressPainting) return;
       if (isCurrentAuthority() && this._progressBrushEnabled) return;
+      if (this._suppressNextCanvasClick) {
+        this._suppressNextCanvasClick = false;
+        if (this._suppressCanvasClickTimer) window.clearTimeout(this._suppressCanvasClickTimer);
+        this._suppressCanvasClickTimer = null;
+        return;
+      }
       if (view?.pan) { view.pan = false; return; }
       const cell = getCell(event);
       if (!cell) return;
