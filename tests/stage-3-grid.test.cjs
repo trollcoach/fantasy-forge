@@ -1062,7 +1062,7 @@ test("copying progress replaces the target profile but leaves the source and oth
     iron: [1, 4], steel: [7]
   });
   assert.deepEqual(plain(copied.map.progressByUser["player-3"]), { silver: [10] });
-  assert.throws(() => grid.copyUserProgress(four, "player-1", "player-1"), /двух разных игроков/);
+  assert.throws(() => grid.copyUserProgress(four, "player-1", "player-1"), /двух разных пользователей/);
 });
 
 test("legacy shared discoveries are migrated once to all existing user profiles", () => {
@@ -1394,7 +1394,7 @@ test("GM progress actions use the currently viewed profile without switching to 
   assert.match(source, /payload\.targetUserId = normalizeUserId\(this\._viewUserId\)/);
   assert.match(source, /saveUserProgressCells\(stroke\.targetUserId, stroke\.materialId/);
   assert.match(source, /scope: this\._gmProgressScope === "all" \? "all" : "selected"/);
-  assert.match(source, /scope === "all" \? getProgressScopeUserIds\("all"\) : \[target\.id\]/);
+  assert.match(source, /scope === "all"\s*\?\s*getProgressScopeUserIds\("all"\)\s*:\s*\[target\.id\]/);
 });
 
 test("GM scope selector preserves the viewed profile and defaults to selected profile", () => {
