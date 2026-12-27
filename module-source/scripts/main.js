@@ -4024,11 +4024,20 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   _syncSceneLayers(canvas, width, height, pixelWidth, pixelHeight, view, geometry) {
     const root = this.element?.querySelector?.("#ff-scene-layers");
     if (!root) return;
-    const transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+    const boardTranslateX = view.ox + geometry.originX * (view.zoom - 1);
+    const boardTranslateY = view.oy + geometry.originY * (view.zoom - 1);
+    const transform = "translate(" + boardTranslateX + "px, " + boardTranslateY + "px) scale(" + view.zoom + ")";
+    const mainCanvas = root.querySelector("#forge-grid-canvas");
+    if (mainCanvas) {
+      const mainTransform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+      if (mainCanvas.style.transform !== mainTransform) mainCanvas.style.transform = mainTransform;
+      mainCanvas.style.transformOrigin = "top left";
+    }
     const image = root.querySelector("#ff-grid-image");
     const overlay = root.querySelector("#ff-board-overlay");
     const effects = root.querySelector("#ff-effects-canvas");
     const preview = root.querySelector("#forge-generation-preview-canvas");
+    const toolTest = root.querySelector("#forge-tool-test-canvas");
     const applyBoardGeometry = element => {
       if (!element) return;
       const values = {
@@ -4045,10 +4054,15 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     applyBoardGeometry(image);
     applyBoardGeometry(overlay);
     applyBoardGeometry(preview);
+    applyBoardGeometry(toolTest);
+    const previewVisible = Boolean(this._generationPreviewEnabled && this._generationPreviewTabActive);
     if (preview) {
-      preview.style.opacity = "0.88";
-      preview.hidden = !(this._generationPreviewEnabled && this._generationPreviewTabActive);
+      preview.style.opacity = "0.9";
+      preview.hidden = !previewVisible;
     }
+    if (mainCanvas) mainCanvas.style.opacity = previewVisible ? "0" : "1";
+    if (image) image.style.opacity = previewVisible ? "0" : "1";
+    if (toolTest) toolTest.hidden = !Boolean(this._gmToolTestEnabled);
     if (effects) {
       if (effects.width !== pixelWidth) effects.width = pixelWidth;
       if (effects.height !== pixelHeight) effects.height = pixelHeight;
