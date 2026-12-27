@@ -1322,11 +1322,13 @@ function scaleForgeToolPattern(rawPattern, mastery = 1) {
   const level = Math.round(clampNumber(mastery, 1, 1, 10, 1));
   const scale = 1 + (level - 1) * 0.22;
   const output = new Set();
+  const masterySpread = Math.floor((level - 1) / 4);
   for (const [x, y] of points) {
     const cx = Math.round(x * scale), cy = Math.round(y * scale);
-    const spread = Math.max(0, Math.floor((scale - 1) / 2));
-    for (let dy = -spread; dy <= spread; dy++) {
-      for (let dx = -spread; dx <= spread; dx++) output.add((cx + dx) + "," + (cy + dy));
+    // Skill expands the footprint around every active mask cell while preserving
+    // the selected tool's geometry and symmetry.
+    for (let dy = -masterySpread; dy <= masterySpread; dy++) {
+      for (let dx = -masterySpread; dx <= masterySpread; dx++) output.add((cx + dx) + "," + (cy + dy));
     }
   }
   output.add("0,0");
@@ -1808,9 +1810,9 @@ function bindGridSocket() {
 }
 
 
-const DIAGNOSTICS_MAX_ENTRIES = 2000;
+const DIAGNOSTICS_MAX_ENTRIES = 4000;
 const DIAGNOSTICS_MAX_ENTRY_CHARS = 10000;
-const DIAGNOSTICS_REMOTE_MAX_ENTRIES = 600;
+const DIAGNOSTICS_REMOTE_MAX_ENTRIES = 1200;
 let diagnosticsExportInProgress = false;
 const diagnosticsBuffer = [];
 let diagnosticsCaptureInstalled = false;
@@ -1941,7 +1943,7 @@ function getCollectionValues(collection) {
   }
   try { return Array.from(collection); } catch (_) { return []; }
 }
-function getDiagnosticEntriesForExport(maxEntries = DIAGNOSTICS_MAX_ENTRIES, maxTotalChars = 900000) {
+function getDiagnosticEntriesForExport(maxEntries = DIAGNOSTICS_MAX_ENTRIES, maxTotalChars = 1500000) {
   const count = Math.round(clampNumber(maxEntries, DIAGNOSTICS_MAX_ENTRIES, 1, DIAGNOSTICS_MAX_ENTRIES, 1));
   const selected = diagnosticsBuffer.slice(-count);
   const output = [];
@@ -2029,6 +2031,27 @@ function buildForgeRuntimeDiagnostics(app = null) {
       publicRefreshQueued,
       publicRefreshNeedsRetry
     },
+    uiModes: {
+      activeTab: activeApp?.tabGroups?.workspace || "grid",
+      colorBrushEnabled: Boolean(activeApp?._edit),
+      progressBrushEnabled: Boolean(activeApp?._progressBrushEnabled),
+      progressBrushAction: activeApp?._progressBrushAction === "close" ? "close" : "open",
+      privateGridVisible: Boolean(activeApp?._gmRevealAll),
+      generationPreviewVisible: Boolean(activeApp?._generationPreviewVisible),
+      selectedCustomToolId: activeApp?._selectedCustomToolId || null,
+      progressScope: activeApp?._gmProgressScope || "selected"
+    },
+    crafting: (() => {
+      const data = normalizeForgeCraftingData(game.settings?.get?.(MODULE_ID, CRAFTING_DATA_KEY));
+      const profiles = Object.values(data.profiles);
+      const stats = profiles.reduce((sum, profile) => sum + profile.stats.totalCrafts, 0);
+      return {
+        toolCount: data.tools.length,
+        customToolCount: data.tools.filter(tool => !tool.builtin).length,
+        profileCount: profiles.length,
+        recordedCrafts: stats
+      };
+    })(),
     browser: {
       online: typeof window.navigator?.onLine === "boolean" ? window.navigator.onLine : null,
       visibilityState: typeof document !== "undefined" ? (document.visibilityState || "unknown") : "unknown"
@@ -2050,13 +2073,13 @@ function buildDiagnosticsBundle(app = null, options = {}) {
   const openedCount = runtime.openedCellsInCurrentView;
   return {
     format: "fantasy-forge-diagnostics",
-    schemaVersion: 3,
+    schemaVersion: 4,
     exportedAt: new Date().toISOString(),
     module: {
       id: MODULE_ID,
       version: game.modules?.get?.(MODULE_ID)?.version || "unknown",
       branch: "release",
-      capture: "browser console + global/resource errors + promise rejections + CSP + UI/material/sync/reveal action timeline"
+      capture: "browser console + global/resource errors + promise rejections + CSP + brush gestures + generation preview + custom tools + player crafting profiles + sync timeline"
     },
     foundry: {
       version: game.version || game.release?.version || "unknown",
@@ -2093,11 +2116,14 @@ function buildDiagnosticsBundle(app = null, options = {}) {
       openedCellsInCurrentView: openedCount,
       privateMapAvailable: Boolean(isCurrentAuthority() && privateGridCache?.seed)
     },
+    crafting: runtime.crafting,
+    uiModes: runtime.uiModes,
     runtime,
     activeModules: modules,
+    entryCountAvailable: diagnosticsBuffer.length,
     entries: getDiagnosticEntriesForExport(
       options.maxEntries ?? DIAGNOSTICS_MAX_ENTRIES,
-      options.maxTotalChars ?? 900000
+      options.maxTotalChars ?? 1500000
     )
   };
 }
