@@ -4376,8 +4376,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const width = canvas.clientWidth || 700, height = canvas.clientHeight || 650;
     const geometry = this._getGridGeometry(width, height);
     const transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
-    if (canvas.style.transform !== transform) canvas.style.transform = transform;
-    canvas.style.transformOrigin = "top left";
+    if (canvas.style) {
+      if (canvas.style.transform !== transform) canvas.style.transform = transform;
+      canvas.style.transformOrigin = "top left";
+    }
     const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
     this._syncSceneLayers(canvas, width, height,
       Math.max(1, Math.round(width * dpr)), Math.max(1, Math.round(height * dpr)), view, geometry);
