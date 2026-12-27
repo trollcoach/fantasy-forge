@@ -1895,6 +1895,48 @@ test("tool patterns normalize safely, remain unique and always contain the impac
   assert.equal(tools[1].pattern.length, 3);
 });
 
+test("player reveal footprint uses the stored profile tool and mastery and clips at board edges", () => {
+  const data = {
+    tools: [{ id: "custom-cross", name: "Крестовое зубило", pattern: [[0,0],[-1,0],[1,0],[0,-1],[0,1]] }],
+    profiles: { "player-1": { mastery: 5, toolId: "custom-cross" } }
+  };
+  const center = plain(grid.buildPlayerRevealIndices(data, "player-1", 10, 11));
+  assert.equal(center.toolId, "custom-cross");
+  assert.equal(center.toolName, "Крестовое зубило");
+  assert.equal(center.mastery, 5);
+  assert.ok(center.indices.length > 5);
+  assert.ok(center.indices.includes(11 * 100 + 10));
+
+  const corner = plain(grid.buildPlayerRevealIndices(data, "player-1", 0, 0));
+  assert.ok(corner.indices.includes(0));
+  assert.ok(corner.indices.every(index => index >= 0 && index < 10000));
+  assert.equal(new Set(corner.indices).size, corner.indices.length);
+});
+
+test("authenticated player reveal applies server-side mastery and custom tool footprint, ignoring client tool claims", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const data = {
+    schemaVersion: 1,
+    tools: [{ id: "custom-wide", name: "Широкое зубило", pattern: [[0,0],[-1,0],[1,0]] }],
+    profiles: { "player-1": { mastery: 5, toolId: "custom-wide" } }
+  };
+  await runtime.game.settings.set("fantasy-forge", "craftingProfilesAndTools", data);
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+  const expected = plain(grid.buildPlayerRevealIndices(data, "player-1", 10, 11));
+  const state = await reveal({
+    x: 10, y: 11, material: "iron",
+    mastery: 10, toolId: "standard-hammer", scope: "all", targetUserId: "gm-1"
+  }, { sender: { id: "player-1" } });
+  const expectedKeys = expected.indices.map(index => (index % 100) + "," + Math.floor(index / 100)).sort();
+  assert.deepEqual(Object.keys(state.openedByMaterial.iron).sort(), expectedKeys);
+  const map = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
+  assert.deepEqual(map.progressByUser["player-1"].iron, expected.indices);
+  assert.equal(map.progressByUser["gm-1"], undefined);
+  const applied = runtime.sandbox.window.FantasyForge.diagnostics.getEntriesForExport?.();
+  assert.ok(expected.indices.length > 1);
+});
+
 test("crafting profiles sanitize mastery, assigned tools and persistent statistics", () => {
   const data = plain(grid.normalizeForgeCraftingData({
     schemaVersion: 999,
