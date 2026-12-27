@@ -125,3 +125,13 @@ The seed-generation and pattern-library reset checkbox is scoped to the currentl
 - The badge is populated from Foundry's installed module metadata, which comes from the same version recorded in `module.json`; it is not a hardcoded string.
 - Add a regression test that checks the badge binding and manifest version together.
 
+## v0.2.20 — profile-targeted progress, per-material copy and world diagnostics
+
+- GM view selection is now the action target. When "Просматривать сетку от имени" points to a player or another GM, left-click reveal, right-click close and the progress brush all edit only that selected profile.
+- The GM action scope is now explicit and defaults to "Только выбранный профиль". "Все профили (GM и игроки)" applies the same cell action or brush stroke to every profile. Changing the scope does not change the selected/viewed profile.
+- Progress copy source and target selectors include all GM and player profiles. Copy can target the current material, any other individual material, or all materials. Copying one material preserves every other target material; if the source has no discoveries for that material, only that target grid is cleared.
+- The player discovery overlay now stores the exact list of player names per cell. Hovering a marked cell displays the names, while the schematic remains free of player result colours or item results.
+- GM diagnostics export now queries every online world client in parallel and combines their bounded client bundles into one `fantasy-forge-world-diagnostics` JSON file. Offline and unavailable clients are listed explicitly. A player export remains local to that player. The export uses Foundry's native `foundry.utils.saveDataToFile` helper where available and a Blob fallback otherwise.
+- Diagnostic entries are bounded both by count and total serialized size; oversized console payloads are compacted before inclusion. Export is protected against concurrent clicks and restricted remote collection queries to GM requesters.
+- Regression tests cover selected-profile clicks, mass scope, per-material copy, target-empty material clearing, exact hover names, client query authorization, one-click collection of online clients, offline status and the native download helper.
+
