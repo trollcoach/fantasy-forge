@@ -14,6 +14,16 @@
       <strong id="forge-selection-summary"></strong>
     </div>
     {{#if isActiveGM}}
+      <div class="forge-gm-progress-view">
+        <label>Просматривать сетку от имени
+          <select id="forge-gm-view-user">
+            {{#each progressUsers}}<option value="{{id}}">{{label}}{{#if isGM}} (GM){{/if}}</option>{{/each}}
+          </select>
+        </label>
+        <span class="forge-editor-help">Изменения открытия и закрытия относятся к выбранному профилю.</span>
+      </div>
+    {{/if}}
+    {{#if isActiveGM}}
       {{#if privateMapAvailable}}
       <section id="forge-gm-editor" class="forge-gm-editor">
         <button id="forge-gm-tools-toggle" class="forge-gm-tools-toggle" type="button" aria-expanded="false">
@@ -73,10 +83,6 @@
                   <span>Количество цветов (2–10 000)</span>
                   <input id="forge-color-count" type="number" min="2" max="10000" step="1" value="4">
                 </label>
-                <label class="forge-generation-field forge-color-label-field">
-                  <span>Название для «Цвет»</span>
-                  <input id="forge-color-label" type="text" maxlength="32" value="Цвет" placeholder="Например: Оттенок">
-                </label>
                 <div class="forge-palette-editor">
                   <strong>Палитра материала</strong>
                   <div class="forge-palette-pagination">
@@ -108,6 +114,13 @@
               <button id="forge-open-grid-btn" type="button">Показать всю сетку GM</button>
               <button id="forge-brush-mode-btn" type="button">Кисть ВЫКЛ</button>
               <label>Размер кисти <input id="forge-brush-size" type="number" min="1" max="15" step="1" value="1"></label>
+              <button id="forge-progress-brush-mode-btn" type="button">Кисть прогресса ВЫКЛ</button>
+              <label>Действие кисти прогресса
+                <select id="forge-progress-brush-action">
+                  <option value="open">Открывать клетки</option>
+                  <option value="close">Закрывать клетки</option>
+                </select>
+              </label>
               <div class="forge-brush-color-picker">
                 <label class="forge-brush-color-picker-label">Цвет кисти</label>
                 <button id="forge-brush-color-index" class="forge-brush-color-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
@@ -123,7 +136,7 @@
                 </div>
               </div>
             </div>
-            <p class="forge-editor-help">Полная скрытая сетка видна только активному GM. Включи её, затем кисть. Игроки увидят правку только в клетках, которые уже были открыты.</p>
+            <p class="forge-editor-help">Кисть цвета меняет скрытый рисунок GM. Кисть прогресса открывает или закрывает клетки у выбранного игрока. Правая кнопка мыши всегда закрывает одну клетку в выбранном профиле. Игроки получают изменения через синхронизацию.</p>
           </details>
 
           <details id="forge-pattern-library" class="forge-pattern-library">
@@ -142,6 +155,21 @@
             </div>
             <p class="forge-editor-help">Сохраняются название, seed, параметры, палитра и ручные мазки кисти. Выбранный паттерн загружается в предпросмотр, а копирование изменяет только выбранный материал.</p>
           </details>
+          <section class="forge-progress-copy">
+            <strong>Копирование прогресса между игроками</strong>
+            <label>Скопировать от
+              <select id="forge-progress-copy-from">
+                {{#each progressPlayers}}<option value="{{id}}">{{label}}</option>{{/each}}
+              </select>
+            </label>
+            <label>Кому
+              <select id="forge-progress-copy-to">
+                {{#each progressPlayers}}<option value="{{id}}">{{label}}</option>{{/each}}
+              </select>
+            </label>
+            <button id="forge-progress-copy-btn" type="button">Скопировать весь прогресс</button>
+            <p class="forge-editor-help">Копируются открытия всех материалов. Исходный профиль не изменяется.</p>
+          </section>
         </div>
       </section>
       {{else}}
