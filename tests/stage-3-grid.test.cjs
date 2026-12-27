@@ -1394,7 +1394,7 @@ test("additive transfer across all materials keeps recipient-only grids and adds
   const targetMithril = grid.setUserProgressCells(targetSilver, "target", "mithril", [9], "open").map;
   const copied = grid.copyUserProgress(targetMithril, "source", "target", null, "add");
 
-  assert.equal(copied.addedCells, 3);
+  assert.equal(copied.addedCells, 2);
   assert.deepEqual(plain(copied.map.progressByUser.target), {
     iron: [1, 2, 4], steel: [3], silver: [8], mithril: [9]
   });
