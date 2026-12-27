@@ -47,6 +47,7 @@ const ITEMS = [
 ];
 
 let revealQueue = Promise.resolve();
+let craftingQueue = Promise.resolve();
 let privateGridCache = null;
 let privateGridPromise = null;
 const progressCellCache = new Map();
@@ -1347,7 +1348,10 @@ function buildForgeCraftingEvent(rawData, userId, rawEvent, now = new Date().toI
   const materialId = getMaterial(rawEvent.materialId)?.id || "";
   const itemType = isValidItemType(rawEvent.itemType) ? rawEvent.itemType : "";
   if (!materialId || !itemType) throw new Error("Для статистики ковки нужны корректные материал и изделие.");
-  const outcome = rawEvent.outcome === "success" ? "success" : "failure";
+  if (!["success", "failure"].includes(rawEvent.outcome)) {
+    throw new Error("Результат ковки должен быть success или failure.");
+  }
+  const outcome = rawEvent.outcome;
   const qualityKeys = ["ordinary", "good", "excellent", "masterwork", "legendary"];
   const quality = qualityKeys.includes(rawEvent.quality) ? rawEvent.quality : "";
   const durationMs = Math.max(0, Math.min(86_400_000, Math.floor(Number(rawEvent.durationMs) || 0)));
@@ -1358,6 +1362,9 @@ function buildForgeCraftingEvent(rawData, userId, rawEvent, now = new Date().toI
     at: String(now).slice(0, 40),
     materialId, itemType, outcome, quality, toolId, durationMs
   };
+  if (stats.recentEvents.some(previous => previous.id === event.id)) {
+    return { data, event, duplicate: true };
+  }
   stats.totalCrafts += 1;
   if (outcome === "success") stats.successes += 1;
   else stats.failures += 1;
@@ -1369,7 +1376,7 @@ function buildForgeCraftingEvent(rawData, userId, rawEvent, now = new Date().toI
   stats.recentEvents.push(event);
   stats.recentEvents = stats.recentEvents.slice(-MAX_CRAFTING_HISTORY);
   data.profiles[id] = { ...profile, stats };
-  return { data: normalizeForgeCraftingData(data), event };
+  return { data: normalizeForgeCraftingData(data), event, duplicate: false };
 }
 
 function getForgeCraftingData() {
@@ -1377,17 +1384,33 @@ function getForgeCraftingData() {
   catch (_) { return normalizeForgeCraftingData(null); }
 }
 
+function enqueueCraftingOperation(operation) {
+  const task = craftingQueue.then(operation);
+  craftingQueue = task.catch(error => {
+    console.warn("[Fantasy Forge] Crafting operation rejected.", error);
+  });
+  return task;
+}
+
 async function persistForgeCraftingEvent(userId, event) {
   assertCurrentAuthority();
-  const target = game.users?.get(normalizeUserId(userId));
-  if (!target || target.isBanned) throw new Error("Профиль кузнеца недоступен.");
-  const result = buildForgeCraftingEvent(getForgeCraftingData(), target.id, event);
-  await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, result.data);
-  recordForgeDiagnostic("crafting_event_recorded", {
-    userId: target.id, eventId: result.event.id, materialId: result.event.materialId,
-    itemType: result.event.itemType, outcome: result.event.outcome, toolId: result.event.toolId
+  return enqueueCraftingOperation(async () => {
+    const target = game.users?.get(normalizeUserId(userId));
+    if (!target || target.isBanned) throw new Error("Профиль кузнеца недоступен.");
+    const result = buildForgeCraftingEvent(getForgeCraftingData(), target.id, event);
+    if (result.duplicate) {
+      recordForgeDiagnostic("crafting_event_duplicate_ignored", {
+        userId: target.id, eventId: result.event.id
+      }, "WARN");
+      return getForgeCraftingProfile(result.data, target.id);
+    }
+    await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, result.data);
+    recordForgeDiagnostic("crafting_event_recorded", {
+      userId: target.id, eventId: result.event.id, materialId: result.event.materialId,
+      itemType: result.event.itemType, outcome: result.event.outcome, toolId: result.event.toolId
+    });
+    return getForgeCraftingProfile(result.data, target.id);
   });
-  return getForgeCraftingProfile(result.data, target.id);
 }
 
 async function recordForgeCraftingEvent(event) {
@@ -1400,20 +1423,22 @@ async function recordForgeCraftingEvent(event) {
 
 async function updateForgeCraftingProfile(userId, changes) {
   assertCurrentAuthority();
-  const id = normalizeUserId(userId);
-  const user = game.users?.get(id);
-  if (!user || user.isBanned || !isPlainObject(changes)) throw new Error("Невозможно изменить профиль кузнеца.");
-  const data = getForgeCraftingData();
-  const previous = getForgeCraftingProfile(data, id);
-  const next = {
-    ...previous,
-    mastery: Math.round(clampNumber(changes.mastery, previous.mastery, 1, 10, 1)),
-    toolId: data.tools.some(tool => tool.id === changes.toolId) ? changes.toolId : previous.toolId
-  };
-  data.profiles[id] = next;
-  await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
-  recordForgeDiagnostic("crafting_profile_updated", { userId: id, mastery: next.mastery, toolId: next.toolId });
-  return next;
+  return enqueueCraftingOperation(async () => {
+    const id = normalizeUserId(userId);
+    const user = game.users?.get(id);
+    if (!user || user.isBanned || !isPlainObject(changes)) throw new Error("Невозможно изменить профиль кузнеца.");
+    const data = getForgeCraftingData();
+    const previous = getForgeCraftingProfile(data, id);
+    const next = {
+      ...previous,
+      mastery: Math.round(clampNumber(changes.mastery, previous.mastery, 1, 10, 1)),
+      toolId: data.tools.some(tool => tool.id === changes.toolId) ? changes.toolId : previous.toolId
+    };
+    data.profiles[id] = next;
+    await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+    recordForgeDiagnostic("crafting_profile_updated", { userId: id, mastery: next.mastery, toolId: next.toolId });
+    return next;
+  });
 }
 function getStoredPublicState(userId = game.user?.id, privateMap = privateGridCache) {
   return buildUserProgressView(privateMap, userId);
@@ -4764,6 +4789,12 @@ window.FantasyForge = {
       const data = getForgeCraftingData();
       const tool = data.tools.find(entry => entry.id === toolId) || data.tools[0];
       return scaleForgeToolPattern(tool.pattern, mastery);
+    },
+    getToolFootprint: userId => {
+      const data = getForgeCraftingData();
+      const profile = getForgeCraftingProfile(data, userId);
+      const tool = data.tools.find(entry => entry.id === profile.toolId) || data.tools[0];
+      return scaleForgeToolPattern(tool.pattern, profile.mastery);
     },
     setProfile: updateForgeCraftingProfile
   },
