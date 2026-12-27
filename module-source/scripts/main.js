@@ -2421,11 +2421,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const signature = JSON.stringify({
         seed, materialId: targetMaterialId, settings, palette, colorNames: getDraftColorNames()
       });
-      if (signature !== this._generationPreviewSignature) {
-        renderPreview();
-        return ui.notifications.info("Предпросмотр обновлён. Проверь рисунок и нажми генерацию ещё раз.");
-      }
-
+      const previewWasCurrent = signature === this._generationPreviewSignature;
+      // Generation always commits the current controls in one click. Preview
+      // refresh is visual only and must never consume the generation action.
+      recordForgeDiagnostic("grid_generation_started", {
+        materialId: targetMaterialId, resetOpened: Boolean(resetOpenedInput.checked), previewWasCurrent
+      });
       const resetOpened = Boolean(resetOpenedInput.checked);
       try {
         // Grid replacement and progress reset are one serialized transaction.
@@ -2480,12 +2481,17 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._draw(this.element.querySelector("#forge-grid-canvas"));
         updateLibraryList();
         renderPreview();
+        recordForgeDiagnostic("grid_generation_completed", {
+          materialId: targetMaterialId, resetOpened, gridDefinitionChanged: result.gridDefinitionChanged,
+          preservedProgress: !resetOpened, progressRevision: result.map.progressRevision
+        });
         ui.notifications.info(resetOpened
           ? "Новая сетка материала создана. Открытия этого материала сброшены у всех игроков."
           : result.gridDefinitionChanged
-            ? "Новая сетка материала создана. Ранее открытые клетки сохранены, их результаты обновлены."
-            : "Настройки сетки сохранены. Существующие открытия и ручные правки сохранены.");
+            ? "Новая сетка материала заменена. Существующие открытия сохранены и пересчитаны."
+            : "Сетка проверена. Seed, настройки и ручные правки сохранены.");
       } catch (error) {
+        recordForgeDiagnostic("grid_generation_failed", { message: error?.message || String(error) }, "ERROR");
         console.error("[Fantasy Forge] Private grid regeneration failed.", error);
         ui.notifications.error(error?.message || "Не удалось пересоздать скрытую сетку.");
       }
