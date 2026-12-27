@@ -2224,6 +2224,13 @@ test("render performance metrics are included in diagnostics without background 
   const runtime = createRuntimeHarness();
   const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
   const app = Object.create(App.prototype);
+  const canvas = {
+    isConnected: true, width: 800, height: 600, clientWidth: 800, clientHeight: 600,
+    getBoundingClientRect: () => ({ width: 800, height: 600 })
+  };
+  app.element = {
+    querySelector: selector => selector === "#forge-grid-canvas" ? canvas : null
+  };
   app._renderMetrics = {
     fullDraws: 15, partialDraws: 140, slowDraws: 2,
     lastFullDrawMs: 8.2, maxFullDrawMs: 25.4,
