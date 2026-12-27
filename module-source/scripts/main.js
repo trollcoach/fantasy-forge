@@ -1298,7 +1298,10 @@ async function updateUserProgressNow(payload, requester) {
   // A GM can apply the same cell action to every GM profile or every world user.
   const privateMap = await ensurePrivateGrid();
   const index = y * GRID_SIZE + x;
-  const scope = user.isGM ? (payload.scope === "all" ? "all" : "gm") : "self";
+  const configuredScope = game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm";
+  const scope = user.isGM
+    ? (payload.scope === "all" || payload.scope === "gm" ? payload.scope : configuredScope)
+    : "self";
   const targetUserIds = user.isGM ? getProgressScopeUserIds(scope) : [user.id];
   if (!targetUserIds.length) throw new Error("Не найдены профили для выбранного режима открытия.");
 
@@ -3016,7 +3019,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         x: cell.x, y: cell.y,
         material: this._material || MATERIALS[0].id
       };
-      if (isCurrentAuthority()) payload.scope = this._gmProgressScope === "all" ? "all" : "gm";
+      if (game.user?.isGM) {
+        payload.scope = this._gmProgressScope === "all" || game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all"
+          ? "all" : "gm";
+      }
       if (shouldIgnoreRevealClick({
         isActiveGM: isCurrentAuthority(),
         privateGridVisible: this._gmRevealAll,
