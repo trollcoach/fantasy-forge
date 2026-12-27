@@ -2,7 +2,7 @@
   "id": "fantasy-forge",
   "title": "Fantasy Forge",
   "description": "Material-first forge workflow with material-specific shared exploration grids for Foundry VTT v14.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "compatibility": {
     "minimum": "14.352",
     "verified": "14.371"
