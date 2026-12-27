@@ -1786,7 +1786,7 @@ test("layered scene exposes image, material mask, effects and overlay planes wit
   assert.match(source, /applyBoardGeometry\(overlay\)/);
   assert.match(source, /imageRevealMode/);
   assert.match(source, /context\.clearRect\(left, top/);
-  assert.match(source, /context\.fillRect\(boardLeft, boardTop/);
+  assert.match(source, /context\.fillRect\(left, top/);
 });
 
 test("button feedback is namespaced and does not install global document listeners", () => {
