@@ -2791,6 +2791,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const previewCanvas = this.element.querySelector("#forge-generation-preview-canvas");
     const previewStatus = editor.querySelector("#forge-preview-status");
     const previewButton = editor.querySelector("#forge-preview-refresh");
+    const previewBrushIndexInput = editor.querySelector("#forge-preview-brush-index");
+    const previewBrushSizeInput = editor.querySelector("#forge-preview-brush-size");
+    const previewBrushToggle = editor.querySelector("#forge-preview-brush-toggle");
+    const previewBrushClear = editor.querySelector("#forge-preview-brush-clear");
+    const toolTestToggle = editor.querySelector("#forge-tool-test-toggle");
+    const toolTestMastery = editor.querySelector("#forge-tool-test-mastery");
+    const toolTestMasteryValue = editor.querySelector("#forge-tool-test-mastery-value");
+    const toolTestStatus = editor.querySelector("#forge-tool-test-status");
     const showGridButton = editor.querySelector("#forge-open-grid-btn");
     const brushModeButton = editor.querySelector("#forge-brush-mode-btn");
     const progressBrushButton = editor.querySelector("#forge-progress-brush-mode-btn");
@@ -2844,6 +2852,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (toolDescriptionInput) toolDescriptionInput.value = selected.description || "";
       if (!preserveDraft) toolPatternDraft = normalizeToolPattern(selected.pattern);
       toolPatternDraft = normalizeToolPattern(toolPatternDraft);
+      this._customToolDraftState = {
+        id: selected.id, name: String(toolNameInput?.value || selected.name),
+        pattern: toolPatternDraft.map(([x, y]) => [x, y])
+      };
+      this._drawGMToolTestOverlay?.();
       const enabled = new Set(toolPatternDraft.map(([x, y]) => x + "," + y));
       toolPatternGrid.replaceChildren();
       for (let y = -TOOL_PATTERN_RADIUS; y <= TOOL_PATTERN_RADIUS; y++) {
@@ -3173,7 +3186,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const settings = readSettings();
       const palette = readPalette();
       try {
-        renderPatternPreview(previewCanvas, seed, targetMaterialId, settings, palette);
+        if (!this._generationDraftState ||
+            this._generationDraftState.materialId !== targetMaterialId ||
+            this._generationDraftState.seed !== seed) {
+          this._generationDraftState = { materialId: targetMaterialId, seed, overrides: {} };
+        }
+        this._generationPreviewPalette = palette;
+        renderPatternPreview(previewCanvas, seed, targetMaterialId, settings, palette,
+          this._generationDraftState.overrides);
         this._renderGenerationPreview = renderPreview;
         this._syncGenerationPreview();
         const colorNames = getDraftColorNames();
@@ -3266,6 +3286,45 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       input.addEventListener("input", schedulePreview);
       input.addEventListener("change", schedulePreview);
     }
+    const syncPreviewBrushButton = () => {
+      if (!previewBrushToggle) return;
+      previewBrushToggle.textContent = this._generationPreviewBrushEnabled
+        ? "Кисть предпросмотра ВКЛ" : "Кисть предпросмотра ВЫКЛ";
+      previewBrushToggle.classList.toggle("is-active", Boolean(this._generationPreviewBrushEnabled));
+      previewBrushToggle.setAttribute("aria-pressed", String(Boolean(this._generationPreviewBrushEnabled)));
+    };
+    this._generationPreviewBrushEnabled = false;
+    this._generationPreviewBrushIndex = Number(previewBrushIndexInput?.value || 0);
+    this._generationPreviewBrushSize = Number(previewBrushSizeInput?.value || 1);
+    syncPreviewBrushButton();
+    if (previewBrushToggle) previewBrushToggle.onclick = () => {
+      this._generationPreviewBrushEnabled = !this._generationPreviewBrushEnabled;
+      this._generationPreviewBrushIndex = Number(previewBrushIndexInput?.value || 0);
+      this._generationPreviewBrushSize = Number(previewBrushSizeInput?.value || 1);
+      syncPreviewBrushButton();
+      recordForgeDiagnostic("generation_preview_brush_toggled", {
+        enabled: this._generationPreviewBrushEnabled, materialId: materialId()
+      });
+    };
+    if (previewBrushIndexInput) previewBrushIndexInput.onchange = () => {
+      const max = Math.max(0, readPalette().length - 1);
+      this._generationPreviewBrushIndex = Math.round(clampNumber(
+        Number(previewBrushIndexInput.value), 0, 0, max, 1
+      ));
+      previewBrushIndexInput.value = String(this._generationPreviewBrushIndex);
+    };
+    if (previewBrushSizeInput) previewBrushSizeInput.onchange = () => {
+      this._generationPreviewBrushSize = Math.round(clampNumber(
+        Number(previewBrushSizeInput.value), 1, 1, 15, 1
+      ));
+      previewBrushSizeInput.value = String(this._generationPreviewBrushSize);
+    };
+    if (previewBrushClear) previewBrushClear.onclick = () => {
+      if (this._generationDraftState) this._generationDraftState.overrides = {};
+      renderPreview();
+      ui.notifications.info("Ручные мазки черновика удалены.");
+      recordForgeDiagnostic("generation_preview_brush_cleared", { materialId: materialId() });
+    };
     previewButton.onclick = () => {
       this._generationPreviewEnabled = true;
       renderPreview();
@@ -3274,6 +3333,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const hidePreviewButton = editor.querySelector("#forge-preview-hide");
     if (hidePreviewButton) hidePreviewButton.onclick = () => {
       this._generationPreviewEnabled = false;
+      this._generationPreviewBrushEnabled = false;
+      syncPreviewBrushButton();
       this._syncGenerationPreview();
       recordForgeDiagnostic("generation_preview_hidden", { materialId: materialId() });
     };
@@ -3420,7 +3481,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           const replacement = replaceMaterialGrid(oldMap, targetMaterialId, {
             seed, generation: settings, palette, colorNames: getDraftColorNames()
           });
-          let nextMap = replacement.map;
+          const draftOverrides = this._generationDraftState?.materialId === targetMaterialId &&
+            this._generationDraftState?.seed === seed
+              ? this._generationDraftState.overrides : {};
+          let nextMap = applyGenerationPreviewOverrides(replacement.map, targetMaterialId, draftOverrides);
           if (resetOpened) {
             nextMap = resetUserProgressForMaterial(nextMap, targetMaterialId).map;
           }
@@ -3437,6 +3501,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!result) return;
 
         privateGridCache = result.map;
+        this._generationDraftState = { materialId: targetMaterialId, seed, overrides: {} };
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
@@ -3562,7 +3627,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
 
     if (toolSelect) {
-      toolSelect.onchange = () => renderCustomToolEditor(toolSelect.value);
+      toolSelect.onchange = () => {
+        this._selectedCustomToolId = toolSelect.value;
+        renderCustomToolEditor(toolSelect.value);
+      };
       renderCustomToolEditor(this._selectedCustomToolId || DEFAULT_FORGE_TOOL.id);
     }
     if (toolCreateButton) toolCreateButton.onclick = async () => {
