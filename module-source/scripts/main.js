@@ -1458,6 +1458,208 @@ function bindGridSocket() {
   });
 }
 
+
+const DIAGNOSTICS_MAX_ENTRIES = 2000;
+const DIAGNOSTICS_MAX_ENTRY_CHARS = 10000;
+const diagnosticsBuffer = [];
+let diagnosticsCaptureInstalled = false;
+
+function redactDiagnosticString(value) {
+  return String(value ?? "")
+    .replace(/((?:seed|password|token|secret|authorization|api[_-]?key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1[REDACTED]")
+    .slice(0, DIAGNOSTICS_MAX_ENTRY_CHARS);
+}
+function serializeDiagnosticValue(value, depth = 0, seen = new WeakSet()) {
+  if (value === null || value === undefined) return value ?? null;
+  if (typeof value === "string") return redactDiagnosticString(value);
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (typeof value === "bigint") return String(value);
+  if (typeof value === "function") return "[Function]";
+  if (typeof value !== "object") return String(value);
+  if (value instanceof Error) {
+    return {
+      name: redactDiagnosticString(value.name || "Error"),
+      message: redactDiagnosticString(value.message || ""),
+      stack: redactDiagnosticString(value.stack || "")
+    };
+  }
+  if (depth >= 4) return "[Max depth]";
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.slice(0, 40).map(item => serializeDiagnosticValue(item, depth + 1, seen));
+  }
+  if (value instanceof Date) return value.toISOString();
+  const output = {};
+  const secretKey = /password|token|secret|authorization|api.?key|progressByUser|gmPrivateGrid|privateGridData|seedByMaterial|(^|_)seed($|_)/i;
+  let count = 0;
+  for (const [key, item] of Object.entries(value)) {
+    if (count++ >= 60) { output.__truncated__ = true; break; }
+    if (secretKey.test(key)) {
+      output[key] = "[REDACTED]";
+      continue;
+    }
+    output[key] = serializeDiagnosticValue(item, depth + 1, seen);
+  }
+  return output;
+}
+function pushDiagnosticEntry(level, source, args) {
+  try {
+    const data = (Array.isArray(args) ? args : [args])
+      .map(value => serializeDiagnosticValue(value));
+    let message = data.map(value => {
+      if (typeof value === "string") return value;
+      try { return JSON.stringify(value); }
+      catch (_) { return String(value); }
+    }).join(" ");
+    message = redactDiagnosticString(message);
+    const entry = {
+      timestamp: new Date().toISOString(),
+      level: String(level || "INFO").toUpperCase(),
+      source: String(source || "unknown"),
+      message,
+      data
+    };
+    diagnosticsBuffer.push(entry);
+    if (diagnosticsBuffer.length > DIAGNOSTICS_MAX_ENTRIES) {
+      diagnosticsBuffer.splice(0, diagnosticsBuffer.length - DIAGNOSTICS_MAX_ENTRIES);
+    }
+  } catch (_) {
+    // Diagnostic collection must never interfere with normal Foundry operation.
+  }
+}
+function recordForgeDiagnostic(event, details = {}, level = "INFO") {
+  pushDiagnosticEntry(level, "fantasy-forge", [{ event, ...details }]);
+}
+function installDiagnosticsCapture() {
+  if (diagnosticsCaptureInstalled || !window?.addEventListener || typeof console !== "object") return false;
+  diagnosticsCaptureInstalled = true;
+  for (const level of ["debug", "info", "warn", "error", "log"]) {
+    const original = console[level];
+    if (typeof original !== "function") continue;
+    try {
+      console[level] = function (...args) {
+        pushDiagnosticEntry(level, "console." + level, args);
+        return original.apply(this, args);
+      };
+    } catch (_) {
+      // Some browser consoles expose non-writable methods; error listeners remain active.
+    }
+  }
+  window.addEventListener("error", event => {
+    pushDiagnosticEntry("ERROR", "window.error", [{
+      message: event?.message || "Uncaught window error",
+      filename: event?.filename || "",
+      line: event?.lineno || 0,
+      column: event?.colno || 0,
+      error: event?.error || null
+    }]);
+  });
+  window.addEventListener("unhandledrejection", event => {
+    pushDiagnosticEntry("ERROR", "window.unhandledrejection", [{
+      reason: event?.reason || "Unhandled promise rejection"
+    }]);
+  });
+  pushDiagnosticEntry("INFO", "fantasy-forge.diagnostics", ["Browser console and global error capture installed."]);
+  return true;
+}
+function getCollectionValues(collection) {
+  if (!collection) return [];
+  if (Array.isArray(collection)) return collection;
+  if (Array.isArray(collection.contents)) return collection.contents;
+  if (typeof collection.values === "function") {
+    try { return Array.from(collection.values()); } catch (_) {}
+  }
+  try { return Array.from(collection); } catch (_) { return []; }
+}
+function buildDiagnosticsBundle(app = null) {
+  const activeGM = getActiveGM();
+  const modules = getCollectionValues(game.modules)
+    .filter(module => module?.active)
+    .map(module => ({
+      id: module.id,
+      title: module.title || module.id,
+      version: module.version || "unknown"
+    }));
+  const materialId = app?._material || MATERIALS[0].id;
+  const openedCount = app
+    ? Object.keys(app._opened?.() ?? {}).length
+    : countOpenedCells(ForgeGridApp?.sharedState);
+  return {
+    format: "fantasy-forge-diagnostics",
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    module: {
+      id: MODULE_ID,
+      version: game.modules?.get?.(MODULE_ID)?.version || "unknown",
+      branch: "release",
+      capture: "browser console + window errors + unhandled promise rejections + module events"
+    },
+    foundry: {
+      version: game.version || game.release?.version || "unknown",
+      system: {
+        id: game.system?.id || "unknown",
+        version: game.system?.version || "unknown"
+      },
+      world: {
+        id: game.world?.id || "unknown",
+        title: game.world?.title || "unknown"
+      }
+    },
+    user: {
+      id: game.user?.id || "unknown",
+      name: game.user?.name || "unknown",
+      isGM: Boolean(game.user?.isGM),
+      activeGMId: activeGM?.id || null
+    },
+    environment: {
+      userAgent: window.navigator?.userAgent || "unknown",
+      language: window.navigator?.language || "unknown",
+      viewport: {
+        width: window.innerWidth || 0,
+        height: window.innerHeight || 0,
+        devicePixelRatio: window.devicePixelRatio || 1
+      },
+      url: window.location ? window.location.origin + window.location.pathname : "unknown"
+    },
+    forge: {
+      materialId,
+      viewedUserId: app?._viewUserId || null,
+      gmOpenScope: game.settings?.get?.(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm",
+      playerOverlayEnabled: Boolean(app?._showPlayersOverlay),
+      openedCellsInCurrentView: openedCount,
+      privateMapAvailable: Boolean(isCurrentAuthority() && privateGridCache?.seed)
+    },
+    activeModules: modules,
+    entries: diagnosticsBuffer.slice()
+  };
+}
+function downloadDiagnosticsBundle(app = null) {
+  try {
+    const bundle = buildDiagnosticsBundle(app);
+    const payload = JSON.stringify(bundle, null, 2);
+    const blob = new Blob([payload], { type: "application/json;charset=utf-8" });
+    const objectUrl = window.URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    anchor.href = objectUrl;
+    anchor.download = "fantasy-forge-diagnostics-" + stamp + ".json";
+    anchor.style.display = "none";
+    (document.body || document.documentElement).appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 3000);
+    ui.notifications.info("Диагностика скачана: " + bundle.entries.length + " записей.");
+    recordForgeDiagnostic("diagnostics_exported", { entryCount: bundle.entries.length });
+    return true;
+  } catch (error) {
+    console.error("[Fantasy Forge] Diagnostics export failed.", error);
+    ui.notifications.error(error?.message || "Не удалось скачать диагностику.");
+    return false;
+  }
+}
+installDiagnosticsCapture();
+
 function getSquareGridGeometry(width, height) {
   const safeWidth = Math.max(0, Number(width) || 0);
   const safeHeight = Math.max(0, Number(height) || 0);
