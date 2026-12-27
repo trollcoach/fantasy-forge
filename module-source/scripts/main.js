@@ -1043,6 +1043,21 @@ function getWorldUserIds() {
 function getStoredPublicState(userId = game.user?.id, privateMap = privateGridCache) {
   return buildUserProgressView(privateMap, userId);
 }
+async function persistPrivateProgressMap(nextMap) {
+  assertCurrentAuthority();
+  if (!nextMap || !Number.isSafeInteger(nextMap.progressRevision) || nextMap.progressRevision < 0) {
+    throw new Error("Некорректная ревизия приватного прогресса.");
+  }
+  // Update the world marker first. If the private client write then fails,
+  // another GM will fail safely instead of regenerating and losing progress.
+  await game.settings.set(MODULE_ID, STATE_KEY, {
+    schemaVersion: 3,
+    revision: nextMap.progressRevision
+  });
+  await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
+  privateGridCache = nextMap;
+  return nextMap;
+}
 
 async function ensurePrivateGrid() {
   assertCurrentAuthority();
@@ -1153,8 +1168,7 @@ async function updateUserProgressNow(payload, requester) {
   const result = setUserProgressCells(privateMap, targetUserId, materialId, [index], action);
   if (!result.changed) return buildUserProgressView(privateMap, targetUserId);
 
-  await game.settings.set(MODULE_ID, MAP_KEY, result.map);
-  privateGridCache = result.map;
+  await persistPrivateProgressMap(result.map);
   const view = buildUserProgressView(privateGridCache, targetUserId);
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
@@ -1187,8 +1201,7 @@ async function saveUserProgressCells(userId, materialId, indices, action = "open
   const privateMap = await ensurePrivateGrid();
   const result = setUserProgressCells(privateMap, targetId, materialId, indices, action);
   if (!result.changed) return buildUserProgressView(privateMap, targetId);
-  await game.settings.set(MODULE_ID, MAP_KEY, result.map);
-  privateGridCache = result.map;
+  await persistPrivateProgressMap(result.map);
   const view = buildUserProgressView(privateGridCache, targetId);
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
@@ -1204,8 +1217,7 @@ async function copyUserProgressAndSave(sourceUserId, targetUserId) {
   const privateMap = await ensurePrivateGrid();
   const result = copyUserProgress(privateMap, source.id, target.id);
   if (!result.changed) return buildUserProgressView(privateMap, target.id);
-  await game.settings.set(MODULE_ID, MAP_KEY, result.map);
-  privateGridCache = result.map;
+  await persistPrivateProgressMap(result.map);
   const view = buildUserProgressView(privateGridCache, target.id);
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
@@ -2028,8 +2040,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (resetOpened) {
           const reset = resetUserProgressForMaterial(privateGridCache, targetMaterialId);
           if (reset.changed) {
-            await game.settings.set(MODULE_ID, MAP_KEY, reset.map);
-            privateGridCache = reset.map;
+            await persistPrivateProgressMap(reset.map);
           }
         }
         const nextView = getStoredPublicState(this._viewUserId || game.user.id, privateGridCache);
@@ -2103,9 +2114,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           const reset = resetUserProgressForMaterial(nextMap, targetMaterialId);
           nextMap = reset.map;
         }
-        await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
+        if (resetOpened && nextMap.progressRevision !== previousMap.progressRevision) {
+          await persistPrivateProgressMap(nextMap);
+        } else {
+          await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
+          privateGridCache = nextMap;
+        }
         await game.settings.set(MODULE_ID, SEED_KEY, pattern.seed);
-        privateGridCache = nextMap;
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
