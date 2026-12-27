@@ -16,6 +16,7 @@ const MAX_PATTERN_LIBRARY_ENTRIES = 200;
 const MAX_PATTERN_NAME_LENGTH = 80;
 const QUERY_STATE = `${MODULE_ID}.getGridState`;
 const QUERY_REVEAL = `${MODULE_ID}.revealCell`;
+const QUERY_DIAGNOSTICS = `${MODULE_ID}.collectClientDiagnostics`;
 
 const MATERIALS = [
   { id: "iron", label: "Железо", palette: ["#7f858c", "#a7b0b8", "#5f6670", "#c1c6cb"] },
@@ -1319,42 +1320,41 @@ async function updateUserProgressNow(payload, requester) {
   }
   if (!user.isGM && action !== "open") throw new Error("Игрок может только открывать клетки своего прогресса.");
 
-  // Player identity always comes from Foundry's authenticated query sender.
-  // A GM can apply the same cell action to every GM profile or every world user.
   const privateMap = await ensurePrivateGrid();
   const index = y * GRID_SIZE + x;
-  const configuredScope = game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm";
-  const scope = user.isGM
-    ? (payload.scope === "all" || payload.scope === "gm" ? payload.scope : configuredScope)
-    : "self";
-  const targetUserIds = user.isGM ? getProgressScopeUserIds(scope) : [user.id];
+  const scope = user.isGM ? (payload.scope === "all" ? "all" : "selected") : "self";
+  const selectedTargetId = user.isGM
+    ? (normalizeUserId(payload.targetUserId) || user.id)
+    : user.id;
+  const selectedTarget = game.users?.get(selectedTargetId);
+  if (!selectedTarget || selectedTarget.isBanned) {
+    throw new Error("Выбранный профиль недоступен. Проверь список пользователей мира.");
+  }
+  const targetUserIds = user.isGM && scope === "all"
+    ? getProgressScopeUserIds("all")
+    : [selectedTargetId];
   if (!targetUserIds.length) throw new Error("Не найдены профили для выбранного режима открытия.");
 
-  const result = user.isGM
-    ? setProgressForUsers(privateMap, targetUserIds, materialId, [index], action)
-    : setUserProgressCells(privateMap, user.id, materialId, [index], action);
-  const viewUserId = user.isGM ? user.id : user.id;
+  const result = setProgressForUsers(privateMap, targetUserIds, materialId, [index], action);
+  const viewUserId = selectedTargetId;
   if (!result.changed) return buildUserProgressView(privateMap, viewUserId);
 
   await persistPrivateMap(result.map);
   const view = buildUserProgressView(privateGridCache, viewUserId);
-  if (user.isGM) {
-    const app = Object.values(ui.windows ?? {}).find(entry => entry instanceof ForgeGridApp);
-    if (app) {
-      app._viewUserId = user.id;
-      const select = app.element?.querySelector("#forge-gm-view-user");
-      if (select) select.value = user.id;
-      ForgeGridApp.gmViewUserId = user.id;
-    }
-  }
+  if (user.isGM) ForgeGridApp.gmViewUserId = viewUserId;
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
 
   console.debug(
     "[Fantasy Forge] Cell " + action + ": " + materialId + " (" + x + ", " + y +
-    "); requester=" + user.id + "; scope=" + scope +
-    "; targets=" + targetUserIds.length + "; revision=" + privateGridCache.progressRevision
+    "); requester=" + user.id + "; target=" + viewUserId +
+    "; scope=" + scope + "; targets=" + targetUserIds.length +
+    "; revision=" + privateGridCache.progressRevision
   );
+  recordForgeDiagnostic("progress_cell_changed", {
+    requesterId: user.id, targetUserId: viewUserId, scope, materialId, action,
+    x, y, targetProfiles: targetUserIds.length
+  });
   return view;
 }
 function enqueueProgressOperation(operation) {
@@ -1370,50 +1370,55 @@ function enqueueReveal(payload, requester) {
 function enqueueProgressCellChange(payload, requester) {
   return enqueueProgressOperation(() => updateUserProgressNow(payload, requester));
 }
-async function saveUserProgressCells(materialId, indices, action = "open", scope = "gm") {
+async function saveUserProgressCells(targetUserId, materialId, indices, action = "open", scope = "selected") {
   assertCurrentAuthority();
-  const targetUserIds = getProgressScopeUserIds(scope === "all" ? "all" : "gm");
+  const target = game.users?.get(normalizeUserId(targetUserId));
+  if (!target || target.isBanned) throw new Error("Выбранный профиль недоступен.");
+  const targetUserIds = scope === "all"
+    ? getProgressScopeUserIds("all")
+    : [target.id];
   if (!targetUserIds.length) throw new Error("Не найдены профили для изменения прогресса.");
   const privateMap = await ensurePrivateGrid();
   const result = setProgressForUsers(privateMap, targetUserIds, materialId, indices, action);
-  if (!result.changed) return buildUserProgressView(privateMap, game.user.id);
-  await persistPrivateMap(result.map);
-  recordForgeDiagnostic("progress_brush_saved", {
-    scope: scope === "all" ? "all" : "gm",
-    materialId, action, cells: normalizeProgressIndices(indices).length,
-    targetProfiles: targetUserIds.length
-  });
-  const app = Object.values(ui.windows ?? {}).find(entry => entry instanceof ForgeGridApp);
-  if (app) {
-    app._viewUserId = game.user.id;
-    const select = app.element?.querySelector("#forge-gm-view-user");
-    if (select) select.value = game.user.id;
-    ForgeGridApp.gmViewUserId = game.user.id;
-  }
-  const view = buildUserProgressView(privateGridCache, game.user.id);
-  ForgeGridApp.updateSharedState(view);
-  broadcastGridChanged();
-  return view;
-}
-async function copyUserProgressAndSave(sourceUserId, targetUserId) {
-  assertCurrentAuthority();
-  const source = game.users?.get(normalizeUserId(sourceUserId));
-  const target = game.users?.get(normalizeUserId(targetUserId));
-  if (!source || !target || source.isGM || target.isGM || source.isBanned || target.isBanned) {
-    throw new Error("Копировать прогресс можно только между существующими игроками.");
-  }
-  const privateMap = await ensurePrivateGrid();
-  const result = copyUserProgress(privateMap, source.id, target.id);
   if (!result.changed) return buildUserProgressView(privateMap, target.id);
   await persistPrivateMap(result.map);
+  recordForgeDiagnostic("progress_brush_saved", {
+    scope: scope === "all" ? "all" : "selected",
+    targetUserId: target.id, materialId, action,
+    cells: normalizeProgressIndices(indices).length,
+    targetProfiles: targetUserIds.length
+  });
+  ForgeGridApp.gmViewUserId = target.id;
   const view = buildUserProgressView(privateGridCache, target.id);
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
   return view;
 }
+async function copyUserProgressAndSave(sourceUserId, targetUserId, materialId = null) {
+  assertCurrentAuthority();
+  const source = game.users?.get(normalizeUserId(sourceUserId));
+  const target = game.users?.get(normalizeUserId(targetUserId));
+  if (!source || !target || source.isBanned || target.isBanned) {
+    throw new Error("Исходный или целевой профиль недоступен.");
+  }
+  if (source.id === target.id) throw new Error("Выбери двух разных пользователей для копирования.");
+  if (materialId !== null && !getMaterial(materialId)) throw new Error("Выбери корректную сетку для копирования.");
+  const privateMap = await ensurePrivateGrid();
+  const result = copyUserProgress(privateMap, source.id, target.id, materialId);
+  if (!result.changed) return buildUserProgressView(privateMap, target.id);
+  await persistPrivateMap(result.map);
+  const view = buildUserProgressView(privateGridCache, target.id);
+  ForgeGridApp.updateSharedState(view);
+  broadcastGridChanged();
+  recordForgeDiagnostic("progress_copied", {
+    sourceUserId: source.id, targetUserId: target.id,
+    materials: result.copiedMaterials, allMaterials: materialId === null
+  });
+  return view;
+}
 
 function registerQueries() {
-  if (CONFIG.queries[QUERY_STATE] || CONFIG.queries[QUERY_REVEAL]) {
+  if (CONFIG.queries[QUERY_STATE] || CONFIG.queries[QUERY_REVEAL] || CONFIG.queries[QUERY_DIAGNOSTICS]) {
     console.error("[Fantasy Forge] Query name already registered; refusing to overwrite.");
     return;
   }
@@ -1428,6 +1433,11 @@ function registerQueries() {
     const requester = assertValidRequester(resolveQuerySender(queryOptions, querySender));
     return enqueueReveal(payload, requester);
   };
+  CONFIG.queries[QUERY_DIAGNOSTICS] = async (_payload, queryOptions, querySender) => {
+    const requester = assertValidRequester(resolveQuerySender(queryOptions, querySender));
+    if (!requester.isGM) throw new Error("Диагностические логи клиентов доступны только GM.");
+    return buildDiagnosticsBundle(null, { maxEntries: DIAGNOSTICS_REMOTE_MAX_ENTRIES });
+  };
 }
 
 Hooks.once("init", () => {
@@ -1436,8 +1446,8 @@ Hooks.once("init", () => {
     type: Object, default: { schemaVersion: 3, revision: 0 }
   });
   game.settings.register(MODULE_ID, GM_OPEN_SCOPE_KEY, {
-    name: "Область открытий GM", scope: "world", config: false,
-    type: String, default: "gm"
+    name: "Область действий GM", scope: "world", config: false,
+    type: String, default: "selected"
   });
   game.settings.register(MODULE_ID, SEED_KEY, {
     name: "Секретный seed (GM)", scope: "client", config: false, type: String, default: ""
