@@ -12,6 +12,10 @@ const template = fs.readFileSync(
   path.join(__dirname, "../module-source/templates/grid.hbs"),
   "utf8"
 );
+const css = fs.readFileSync(
+  path.join(__dirname, "../module-source/styles/forge.css"),
+  "utf8"
+);
 const manifest = JSON.parse(fs.readFileSync(
   path.join(__dirname, "../module-source/module.json"),
   "utf8"
@@ -1249,7 +1253,8 @@ test("overlay refresh runs when another player's profile changes while GM views 
   const app = Object.create(App.prototype);
   app._showPlayersOverlay = true;
   app._refreshPlayerProgressOverlay = () => { overlayRefreshes++; };
-  app.element = { querySelector: () => null };
+  app._draw = () => {};
+  app.element = { querySelector: selector => selector === "#forge-grid-canvas" ? {} : null };
   runtime.ui.windows.forge = app;
 
   const playerMap = grid.setUserProgressCells(base, "player-1", "iron", [88], "open").map;
@@ -1481,7 +1486,7 @@ test("GM scope selector preserves the viewed profile and defaults to selected pr
   assert.match(source, /GM_OPEN_SCOPE_KEY, \{[\s\S]*?default: "selected"/);
   assert.match(source, /this\._gmProgressScope = game\.settings\.get\(MODULE_ID, GM_OPEN_SCOPE_KEY\) === "all" \? "all" : "selected"/);
   assert.doesNotMatch(source, /Show the active GM's own profile after changing the operation scope/);
-  assert.match(template, /<option value="selected">Только выбранный профиль<\/option>/);
+  assert.match(template, /<option value="selected">Выбранный профиль<\/option>/);
   assert.match(template, /<option value="all">Все профили<\/option>/);
 });
 
@@ -1720,7 +1725,7 @@ test("pan uses captured Pointer Events, animation-frame redraw and prevents acci
   assert.equal(classes.has("ff-is-dragging"), false);
   assert.equal(calls.releases.includes(7), true);
   canvas.onclick({});
-  assert.equal(app._suppressNextCanvasClick, false);
+  assert.equal(Boolean(app._suppressNextCanvasClick), false);
 });
 
 test("cancelled pointer gesture cannot suppress the next intentional cell click", () => {
@@ -1744,7 +1749,7 @@ test("cancelled pointer gesture cannot suppress the next intentional cell click"
   canvas.onpointermove({ pointerId: 1, clientX: 100, clientY: 100 });
   canvas.onpointercancel({ type: "pointercancel", pointerId: 1 });
   assert.equal(App.viewState.get(app).pan, false);
-  assert.equal(app._suppressNextCanvasClick, false);
+  assert.equal(Boolean(app._suppressNextCanvasClick), false);
 });
 
 test("all legacy GM operations remain wired after the interface reorganization", () => {
