@@ -2163,6 +2163,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return super._onClose(options);
   }
   _opened() {
+    if (this._progressStroke?.draftOpened) return this._progressStroke.draftOpened;
     return this.constructor.sharedState?.openedByMaterial?.[this._material || MATERIALS[0].id] ?? {};
   }
   _updateLabels() {
@@ -2288,15 +2289,46 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   _bindCanvasPointer(canvas, width, height) {
+    canvas.oncontextmenu = async event => {
+      if (!isCurrentAuthority()) return;
+      const view = this.constructor.viewState.get(this);
+      const cell = this._eventToGridCell(event, canvas, width, height, view);
+      if (!cell) return;
+      event.preventDefault();
+      const payload = {
+        x: cell.x, y: cell.y,
+        material: this._material || MATERIALS[0].id,
+        action: "close",
+        userId: this._viewUserId || game.user.id
+      };
+      try {
+        const state = await enqueueProgressCellChange(payload, game.user);
+        this.constructor.updateSharedState(state);
+        this._updateLabels();
+      } catch (error) {
+        console.error("[Fantasy Forge] GM cell close failed.", error);
+        ui.notifications.warn(error?.message || "Не удалось закрыть клетку.");
+      }
+    };
+
     canvas.onpointerdown = event => {
       if (event.button !== 0) return;
       const view = this.constructor.viewState.get(this);
+      if (!view) return;
       if (isCurrentAuthority() && this._edit && this._gmRevealAll) {
         const cell = this._eventToGridCell(event, canvas, width, height, view);
         if (!cell) return;
         view.brushPainting = true;
         canvas.setPointerCapture?.(event.pointerId);
         this._beginBrushStroke(cell.x, cell.y);
+        return;
+      }
+      if (isCurrentAuthority() && this._progressBrushEnabled && !this._gmRevealAll) {
+        const cell = this._eventToGridCell(event, canvas, width, height, view);
+        if (!cell) return;
+        view.progressPainting = true;
+        canvas.setPointerCapture?.(event.pointerId);
+        this._beginProgressStroke(cell.x, cell.y);
         return;
       }
       const rect = canvas.getBoundingClientRect();
@@ -2311,9 +2343,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     canvas.onpointermove = event => {
       const view = this.constructor.viewState.get(this);
-      if (view?.brushPainting && isCurrentAuthority() && this._edit) {
+      if (view?.brushPainting && isCurrentAuthority() && this._edit && this._gmRevealAll) {
         const cell = this._eventToGridCell(event, canvas, width, height, view);
         if (cell) this._paintBrushSegment(cell.x, cell.y);
+        return;
+      }
+      if (view?.progressPainting && isCurrentAuthority() && this._progressBrushEnabled) {
+        const cell = this._eventToGridCell(event, canvas, width, height, view);
+        if (cell) this._paintProgressSegment(cell.x, cell.y);
         return;
       }
       if (!view?.dragging) return;
@@ -2336,6 +2373,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         view.brushPainting = false;
         this._finishBrushStroke();
       }
+      if (view.progressPainting) {
+        view.progressPainting = false;
+        this._finishProgressStroke();
+      }
     };
     canvas.onpointerup = stopDragging;
     canvas.onpointercancel = stopDragging;
@@ -2343,11 +2384,16 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     canvas.onclick = async event => {
       const view = this.constructor.viewState.get(this);
-      if (view?.brushPainting) return;
+      if (view?.brushPainting || view?.progressPainting) return;
+      if (isCurrentAuthority() && this._progressBrushEnabled) return;
       if (view?.pan) { view.pan = false; return; }
       const cell = this._eventToGridCell(event, canvas, width, height, view);
       if (!cell) return;
-      const payload = { x: cell.x, y: cell.y, material: this._material || MATERIALS[0].id };
+      const payload = {
+        x: cell.x, y: cell.y,
+        material: this._material || MATERIALS[0].id
+      };
+      if (isCurrentAuthority()) payload.userId = this._viewUserId || game.user.id;
       if (shouldIgnoreRevealClick({
         isActiveGM: isCurrentAuthority(),
         privateGridVisible: this._gmRevealAll,
@@ -2362,20 +2408,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (isCurrentAuthority()) {
           await ensurePrivateGrid();
           const state = await enqueueReveal(payload, game.user);
-          const redrawn = this.constructor.updateSharedState(state);
-          if (!redrawn) {
-            this._draw(canvas);
-            this._updateLabels();
-          }
+          this.constructor.updateSharedState(state);
+          this._updateLabels();
         } else {
           const gm = game.users?.activeGM;
           if (!gm?.active) throw new Error("Нет активного GM.");
           const state = await gm.query(QUERY_REVEAL, payload, { timeout: 15000 });
-          const redrawn = this.constructor.updateSharedState(state);
-          if (!redrawn) {
-            this._draw(canvas);
-            this._updateLabels();
-          }
+          this.constructor.updateSharedState(state);
+          this._updateLabels();
         }
       } catch (error) {
         console.error("[Fantasy Forge] Cell reveal failed.", error);
@@ -2396,6 +2436,86 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return { x: Math.floor(gridX), y: Math.floor(gridY) };
   }
 
+  _beginProgressStroke(x, y) {
+    if (!isCurrentAuthority() || !this._progressBrushEnabled || this._gmRevealAll) return;
+    const materialId = this._material || MATERIALS[0].id;
+    const userId = normalizeUserId(this._viewUserId) || game.user.id;
+    this._progressStroke = {
+      userId,
+      materialId,
+      action: this._progressBrushAction === "close" ? "close" : "open",
+      brushSize: Number(this.element.querySelector("#forge-brush-size")?.value || 1),
+      indices: new Set(),
+      draftOpened: { ...this._opened() },
+      last: null
+    };
+    this._paintProgressSegment(x, y);
+  }
+
+  _paintProgressSegment(x, y) {
+    const stroke = this._progressStroke;
+    if (!stroke) return;
+    const size = clampNumber(stroke.brushSize, 1, 1, 15, 1);
+    const paintAt = (centerX, centerY) => {
+      const start = -Math.floor((size - 1) / 2);
+      for (let dy = 0; dy < size; dy++) {
+        for (let dx = 0; dx < size; dx++) {
+          const cx = centerX + start + dx, cy = centerY + start + dy;
+          if (cx < 0 || cy < 0 || cx >= GRID_SIZE || cy >= GRID_SIZE) continue;
+          const index = cy * GRID_SIZE + cx;
+          stroke.indices.add(index);
+          const key = cx + "," + cy;
+          if (stroke.action === "open") {
+            const cell = getCellFromPrivateMap(privateGridCache, stroke.materialId, cx, cy);
+            if (cell) stroke.draftOpened[key] = cell;
+          } else {
+            delete stroke.draftOpened[key];
+          }
+        }
+      }
+    };
+
+    if (!stroke.last) {
+      paintAt(x, y);
+    } else {
+      const dx = x - stroke.last.x, dy = y - stroke.last.y;
+      const steps = Math.max(Math.abs(dx), Math.abs(dy));
+      for (let step = 1; step <= Math.max(1, steps); step++) {
+        paintAt(
+          Math.round(stroke.last.x + dx * step / Math.max(1, steps)),
+          Math.round(stroke.last.y + dy * step / Math.max(1, steps))
+        );
+      }
+    }
+    stroke.last = { x, y };
+    this._draw(this.element.querySelector("#forge-grid-canvas"));
+    this._updateLabels();
+  }
+
+  async _finishProgressStroke() {
+    const stroke = this._progressStroke;
+    if (!stroke) return;
+    this._progressStroke = null;
+    if (!stroke.indices.size) return;
+    try {
+      const state = await enqueueProgressOperation(() =>
+        saveUserProgressCells(stroke.userId, stroke.materialId, [...stroke.indices], stroke.action)
+      );
+      if (stroke.userId === (this._viewUserId || game.user.id)) {
+        this.constructor.updateSharedState(state);
+      }
+      this._draw(this.element.querySelector("#forge-grid-canvas"));
+      this._updateLabels();
+    } catch (error) {
+      console.error("[Fantasy Forge] Progress brush save failed.", error);
+      ui.notifications.error(error?.message || "Не удалось сохранить кисть прогресса.");
+      const map = await ensurePrivateGrid().catch(() => privateGridCache);
+      if (map) this.constructor.updateSharedState(buildUserProgressView(map, this._viewUserId || game.user.id));
+      this._draw(this.element.querySelector("#forge-grid-canvas"));
+      this._updateLabels();
+    }
+  }
+
   _beginBrushStroke(x, y) {
     if (!isCurrentAuthority() || !this._gmRevealAll || !this._edit || !privateGridCache) return;
     const materialId = this._material || MATERIALS[0].id;
@@ -2407,6 +2527,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._brushStroke = {
       map: foundry.utils.deepClone(privateGridCache),
       materialId,
+      seed,
+      definitionSignature: JSON.stringify({ seed, generation, palette }),
       colorIndex: Number(this._brushColorIndex ?? 0),
       brushSize: Number(this.element.querySelector("#forge-brush-size").value || 1),
       palette,
@@ -2469,38 +2591,33 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._brushStroke = null;
     if (!stroke.changed.size) return;
     try {
-      await game.settings.set(MODULE_ID, MAP_KEY, stroke.map);
-      privateGridCache = stroke.map;
+      const latest = await ensurePrivateGrid();
+      const latestDefinition = JSON.stringify({
+        seed: getMaterialSeed(latest, stroke.materialId),
+        generation: getMaterialGeneration(latest, stroke.materialId),
+        palette: getMaterialPalette(latest, stroke.materialId)
+      });
+      if (latestDefinition !== stroke.definitionSignature) {
+        throw new Error("Сетка изменилась во время рисования. Повтори мазок на актуальной сетке.");
+      }
+      const nextMap = normalizePrivateMap({
+        ...latest,
+        overridesByMaterial: {
+          ...latest.overridesByMaterial,
+          [stroke.materialId]: stroke.map.overridesByMaterial?.[stroke.materialId] ?? {}
+        }
+      }, getMaterialSeed(latest, stroke.materialId));
+      await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
+      privateGridCache = nextMap;
       this._gmGridCache = null;
       this._refreshBrushPalette?.();
-
-      // Synchronize only cells players had already discovered; hidden edits stay GM-private.
-      const state = getStoredPublicState();
-      const opened = state.openedByMaterial[stroke.materialId];
-      let publicChanged = false;
-      for (const key of stroke.changed) {
-        if (!opened[key]) continue;
-        const match = /^(\d+),(\d+)$/.exec(key);
-        if (!match) continue;
-        const cell = getCellFromPrivateMap(
-          stroke.map, stroke.materialId, Number(match[1]), Number(match[2]), stroke.resolver, stroke.palette
-        );
-        if (cell) {
-          opened[key] = cell;
-          publicChanged = true;
-        }
-      }
-      if (publicChanged) {
-        state.revision += 1;
-        await game.settings.set(MODULE_ID, STATE_KEY, state);
-        this.constructor.updateSharedState(state);
-        broadcastGridChanged();
-      }
+      this.constructor.updateSharedState(getStoredPublicState(this._viewUserId || game.user.id, nextMap));
+      broadcastGridChanged();
       this._draw(this.element.querySelector("#forge-grid-canvas"));
       ui.notifications.info("Рисунок кистью сохранён в приватной сетке GM.");
     } catch (error) {
       console.error("[Fantasy Forge] Brush stroke save failed.", error);
-      ui.notifications.error("Не удалось сохранить рисунок кистью.");
+      ui.notifications.error(error?.message || "Не удалось сохранить рисунок кистью.");
       this._draw(this.element.querySelector("#forge-grid-canvas"));
     }
   }
