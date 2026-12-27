@@ -4766,6 +4766,11 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   _onRender(context, options) {
     super._onRender(context, options);
+    const masteryInput = this.element?.querySelector?.("#forge-profile-mastery");
+    const masteryOutput = this.element?.querySelector?.(".ff-profile-controls output");
+    masteryInput?.addEventListener?.("input", () => {
+      if (masteryOutput) masteryOutput.textContent = masteryInput.value + " / 10";
+    });
     const save = this.element?.querySelector?.("#forge-profile-save");
     if (!save || !game.user?.isGM) return;
     save.onclick = async () => {
