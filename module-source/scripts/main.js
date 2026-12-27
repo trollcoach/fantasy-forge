@@ -1036,10 +1036,17 @@ function isCellAlreadyOpened(state, materialId, x, y) {
 
 function shouldIgnoreRevealClick({
   isActiveGM, privateGridVisible, brushMode, publicState,
-  materialId, x, y
+  materialId, x, y, indices = null
 }) {
   // A full private grid is already revealed to its GM. Only the brush may edit it.
   if (isActiveGM && (privateGridVisible || brushMode)) return true;
+  const opened = publicState?.openedByMaterial?.[materialId] ?? {};
+  if (Array.isArray(indices)) {
+    const normalized = normalizeProgressIndices(indices);
+    return normalized.length > 0 && normalized.every(index =>
+      Boolean(opened[Math.floor(index / GRID_SIZE) + "," + (index % GRID_SIZE)])
+    );
+  }
   return isCellAlreadyOpened(publicState, materialId, x, y);
 }
 
@@ -4275,6 +4282,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         payload.scope = this._gmProgressScope === "all" || game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all"
           ? "all" : "selected";
       }
+      const clientFootprint = game.user?.isGM
+        ? [cell.y * GRID_SIZE + cell.x]
+        : buildPlayerRevealIndices(getForgeCraftingData(), game.user.id, cell.x, cell.y).indices;
       if (shouldIgnoreRevealClick({
         isActiveGM: isCurrentAuthority(),
         privateGridVisible: this._gmRevealAll,
@@ -4282,7 +4292,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         publicState: this.constructor.sharedState,
         materialId: payload.material,
         x: payload.x,
-        y: payload.y
+        y: payload.y,
+        indices: clientFootprint
       })) return;
 
       const revealStartedAt = Date.now();
