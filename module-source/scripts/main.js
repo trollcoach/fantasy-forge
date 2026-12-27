@@ -1263,9 +1263,12 @@ async function requestPublicStateFromGM() {
   const gm = getActiveGM();
   if (!gm) throw new Error("Нет подключённого активного GM.");
   const startedAt = Date.now();
+  const currentApp = findOpenForgeApp();
   recordForgeDiagnostic("grid_sync_request_started", {
-    activeGMId: gm.id, materialId: MATERIALS.some(item => item.id === ForgeGridApp?.lastSelectedMaterialId)
-      ? ForgeGridApp.lastSelectedMaterialId : null
+    activeGMId: gm.id,
+    materialId: getMaterial(currentApp?._material ||
+      currentApp?.element?.querySelector?.("#forge-material-select")?.value)?.id || null,
+    localUserId: game.user?.id || null
   });
   try {
     const state = sanitizePublicState(await gm.query(QUERY_STATE, {}, { timeout: 10000 }));
