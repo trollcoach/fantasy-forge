@@ -4091,19 +4091,43 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
   }
 
+  _applyCameraTransform(canvas) {
+    if (!canvas?.isConnected) return;
+    const view = this.constructor.viewState.get(this) || { zoom: 1, ox: 0, oy: 0 };
+    const width = canvas.clientWidth || 700, height = canvas.clientHeight || 650;
+    const geometry = this._getGridGeometry(width, height);
+    const transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+    if (canvas.style.transform !== transform) canvas.style.transform = transform;
+    canvas.style.transformOrigin = "top left";
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    this._syncSceneLayers(canvas, width, height,
+      Math.max(1, Math.round(width * dpr)), Math.max(1, Math.round(height * dpr)), view, geometry);
+    this._updateZoomLabel();
+  }
+
   _scheduleCameraDraw(canvas) {
     if (this._cameraDrawFrame != null) return;
-    const draw = () => {
+    const draw = timestamp => {
       this._cameraDrawFrame = null;
-      if (canvas?.isConnected) this._draw(canvas);
+      if (!canvas?.isConnected) return;
+      const now = Number.isFinite(timestamp) ? timestamp : Date.now();
+      const metrics = this._renderMetrics ||= {
+        fullDraws: 0, partialDraws: 0, slowDraws: 0, lastFullDrawMs: 0,
+        maxFullDrawMs: 0, samples: [], cameraFrameIntervals: []
+      };
+      if (metrics.lastCameraFrameAt) {
+        metrics.cameraFrameIntervals.push(now - metrics.lastCameraFrameAt);
+        if (metrics.cameraFrameIntervals.length > 120) metrics.cameraFrameIntervals.shift();
+      }
+      metrics.lastCameraFrameAt = now;
+      this._applyCameraTransform(canvas);
     };
     if (typeof window.requestAnimationFrame === "function") {
       this._cameraDrawFrame = window.requestAnimationFrame(draw);
     } else {
-      this._cameraDrawFrame = window.setTimeout(draw, 16);
+      this._cameraDrawFrame = window.setTimeout(() => draw(Date.now()), 16);
     }
   }
-
   _bindCanvasPointer(canvas) {
     if (!canvas) return;
     if (this._ffPointerCanvas === canvas) return;
@@ -4546,7 +4570,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   _eventToGridCell(event, canvas, width, height, view) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = canvas.parentElement?.getBoundingClientRect?.() || canvas.getBoundingClientRect();
     const geometry = this._getGridGeometry(width, height);
     const localX = event.clientX - rect.left;
     const localY = event.clientY - rect.top;
@@ -4783,7 +4807,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (zoomOut) zoomOut.onclick = () => this._zoom(canvas, 0.8, canvas.clientWidth / 2, canvas.clientHeight / 2);
     if (zoomReset) zoomReset.onclick = () => {
       view.zoom = 1; view.ox = 0; view.oy = 0;
-      this._draw(canvas);
+      this._applyCameraTransform(canvas);
       this._persistCamera();
       recordForgeDiagnostic("camera_reset", { zoom: 1, ox: 0, oy: 0 });
     };
@@ -4801,7 +4825,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     view.ox = centerX - (centerX - view.ox) * ratio;
     view.oy = centerY - (centerY - view.oy) * ratio;
     view.zoom = nextZoom;
-    this._draw(canvas);
+    this._applyCameraTransform(canvas);
     this._persistCamera();
   }
 }
