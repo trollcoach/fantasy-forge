@@ -2,6 +2,14 @@
 
 Current package target: Foundry VTT 14.371.
 
+## v0.2.21 — material redraw, additive learning and diagnostics
+
+- Fixed the material selector's client-side `ReferenceError`; all clients repaint the selected material immediately, while GM-only palette refresh is isolated from canvas rendering.
+- Added a progress transfer mode: **Replace** preserves the previous behavior; **Add (learning)** unions the source and recipient's opened cells for one material or all materials. Recipient discoveries are never removed in add mode, and repeating a transfer is idempotent.
+- Expanded per-client diagnostics with the active local forge window, selected material, viewed profile, public revision and per-material discovery counts, canvas dimensions, browser online/visibility state, and sync/reveal event timings.
+- Console capture now composes with existing console wrappers and skips an already wrapped method, reducing interference with other modules. Diagnostic exports still exclude the private GM map, seeds and player progress records.
+
+
 ## Current prototype
 
 - Material-first workflow: iron, steel, silver, mithril.
