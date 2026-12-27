@@ -57,8 +57,8 @@
 .fantasy-forge .forge-editor-help{ margin:0; opacity:.72; font-size:.82em; }
 
 
-.fantasy-forge /* Square, .fantasy-forge pixel-aligned 100×100 board */
-.forge-grid-canvas-wrap{
+/* Square, pixel-aligned 100×100 board */
+.fantasy-forge .forge-grid-canvas-wrap{
   align-items: center;
   justify-content: center;
   position: relative;
@@ -81,8 +81,8 @@
 .fantasy-forge .forge-reset-opened-option input{ margin: 0; }
 
 
-.fantasy-forge /* GM generation studio */
-.forge-generation-studio{
+/* GM generation studio */
+.fantasy-forge .forge-generation-studio{
   border: 1px solid var(--color-border-light-2);
   border-radius: 6px;
   padding: 7px 9px;
@@ -150,8 +150,8 @@
 }
 
 
-.fantasy-forge /* GM controls expand in normal document flow; they never overlay the forge board. */
-.forge-gm-tools-toggle{
+/* GM controls expand in normal document flow; they never overlay the forge board. */
+.fantasy-forge .forge-gm-tools-toggle{
   width: 100%;
   text-align: left;
   font-weight: 700;
@@ -1047,7 +1047,6 @@
 @media (max-width: 1060px) {
   .fantasy-forge .ff-workspace { grid-template-columns: minmax(0,1.1fr) minmax(300px,.9fr); }
   .fantasy-forge .ff-tab-nav .item { padding-inline: 7px; }
-  .fantasy-forge .ff-tab-nav .item span { display: none; }
 }
 @media (max-width: 820px) {
   .fantasy-forge .forge-grid-shell { grid-template-rows: auto minmax(0,1fr); }
