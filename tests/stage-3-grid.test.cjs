@@ -1590,7 +1590,7 @@ test("diagnostics bundle captures the currently open client's material, canvas a
   };
   runtime.ui.windows.forge = app;
   const bundle = runtime.sandbox.window.FantasyForge.diagnostics.buildDiagnosticsBundle();
-  assert.equal(bundle.schemaVersion, 3);
+  assert.equal(bundle.schemaVersion, 4);
   assert.equal(bundle.forge.materialId, "steel");
   assert.equal(bundle.forge.viewedUserId, "player-1");
   assert.equal(bundle.runtime.appOpen, true);
@@ -1870,7 +1870,7 @@ test("all legacy GM operations remain wired after the interface reorganization",
   for (const marker of [
     "generate.onclick = async () =>", "librarySaveButton.onclick = async () =>",
     "libraryApplyButton.onclick = async () =>", "libraryDeleteButton.onclick = async () =>",
-    "progressCopyButton.onclick = async () =>", "brushModeButton.onclick = () =>",
+    "progressCopyButton.onclick = async () =>", "brushModeButton.onclick = async () =>",
     "progressBrushButton.onclick = () =>", "materialSelect.onchange = () =>",
     "viewUserSelect.onchange = async () =>", "playerOverlayButton.onclick = () =>"
   ]) assert.ok(source.includes(marker), "Missing legacy operation binding: " + marker);
@@ -2112,7 +2112,7 @@ test("constructor preview is hosted on the main scene canvas and tool/player pro
   assert.match(source, /_generationPreviewTabActive/);
   assert.match(source, /renderCustomToolEditor\(toolSelect\.value, true\)/);
   assert.match(source, /data-ff-material|_syncMaterialAccent/);
-  assert.match(css, /forge-generation-preview-layer/);
+  assert.match(css, /ff-generation-preview-layer/);
   assert.match(css, /forge-player-row/);
   assert.match(css, /forge-tool-pattern-cell/);
 });
