@@ -1415,6 +1415,7 @@ function enqueueCraftingOperation(operation) {
 async function persistForgeCraftingEvent(userId, event) {
   assertCurrentAuthority();
   return enqueueCraftingOperation(async () => {
+    assertCurrentAuthority();
     const target = game.users?.get(normalizeUserId(userId));
     if (!target || target.isBanned) throw new Error("Профиль кузнеца недоступен.");
     const result = buildForgeCraftingEvent(getForgeCraftingData(), target.id, event);
@@ -1447,6 +1448,7 @@ async function recordForgeCraftingEvent(event) {
 async function updateForgeCraftingProfile(userId, changes) {
   assertCurrentAuthority();
   return enqueueCraftingOperation(async () => {
+    assertCurrentAuthority();
     const id = normalizeUserId(userId);
     const user = game.users?.get(id);
     if (!user || user.isBanned || !isPlainObject(changes)) throw new Error("Невозможно изменить профиль кузнеца.");
@@ -3369,9 +3371,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
         privateGridErrorNotified = false;
         updateBrushPalette();
-        showGridButton.textContent = "Показать всю сетку GM";
-        brushModeButton.textContent = "Кисть ВЫКЛ";
-
+        this._syncBrushModeButtons();
         const nextView = getStoredPublicState(this._viewUserId || game.user.id, result.map);
         this.constructor.updateSharedState(nextView);
         broadcastGridChanged();
@@ -3465,9 +3465,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this.constructor.updateSharedState(nextView);
         broadcastGridChanged();
         setEditorToMaterial(result.map, true);
-        showGridButton.textContent = "Показать всю сетку GM";
-        brushModeButton.textContent = "Кисть ВЫКЛ";
-        if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
+        this._syncBrushModeButtons();
         this._draw(this.element.querySelector("#forge-grid-canvas"));
         updateLibraryList(pattern.id);
         renderPreview();
@@ -3496,6 +3494,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (toolCreateButton) toolCreateButton.onclick = async () => {
       try {
         const created = await enqueueCraftingOperation(async () => {
+          assertCurrentAuthority();
           const data = getForgeCraftingData();
           if (data.tools.length >= MAX_CUSTOM_TOOLS + 1) throw new Error("Достигнут лимит пользовательских инструментов.");
           let id = "";
@@ -3525,6 +3524,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const pattern = normalizeToolPattern(toolPatternDraft);
       try {
         await enqueueCraftingOperation(async () => {
+          assertCurrentAuthority();
           const data = getForgeCraftingData();
           const tool = data.tools.find(entry => entry.id === id);
           if (!tool || tool.builtin) throw new Error("Выбранный инструмент нельзя изменить.");
@@ -3548,6 +3548,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (!window.confirm("Удалить инструмент «" + existing.name + "»? Профили, использовавшие его, перейдут на стандартный молот.")) return;
       try {
         await enqueueCraftingOperation(async () => {
+          assertCurrentAuthority();
           const data = getForgeCraftingData();
           const tool = data.tools.find(entry => entry.id === id);
           if (!tool || tool.builtin) return false;
