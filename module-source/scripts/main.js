@@ -1692,7 +1692,7 @@ function buildDiagnosticsBundle(app = null, options = {}) {
       id: MODULE_ID,
       version: game.modules?.get?.(MODULE_ID)?.version || "unknown",
       branch: "release",
-      capture: "browser console + window errors + unhandled promise rejections + module events"
+      capture: "browser console + window/resource errors + promise rejections + CSP violations + module events"
     },
     foundry: {
       version: game.version || game.release?.version || "unknown",
@@ -1724,7 +1724,7 @@ function buildDiagnosticsBundle(app = null, options = {}) {
     forge: {
       materialId,
       viewedUserId: app?._viewUserId || null,
-      gmOpenScope: game.settings?.get?.(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm",
+      gmOpenScope: game.settings?.get?.(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "selected",
       playerOverlayEnabled: Boolean(app?._showPlayersOverlay),
       openedCellsInCurrentView: openedCount,
       privateMapAvailable: Boolean(isCurrentAuthority() && privateGridCache?.seed)
