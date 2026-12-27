@@ -2265,7 +2265,6 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   _drawCells(cells) {
     const canvas = this.element?.querySelector("#forge-grid-canvas");
     if (!canvas?.isConnected || !Array.isArray(cells) || !cells.length) return;
-    if (isCurrentAuthority() && this._gmRevealAll) return;
     const context = canvas.getContext("2d");
     if (!context) return;
     const width = canvas.clientWidth || 700;
@@ -2284,7 +2283,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
       const top = this._gridScreenY(cell.y, geometry, view, dpr);
       const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
-      context.fillStyle = safeColor(cell.color);
+      context.fillStyle = cell.closed ? "#20232a" : safeColor(cell.color);
       context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
     }
     context.fillStyle = "rgba(255,255,255,.24)";
@@ -2538,6 +2537,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const stroke = this._progressStroke;
     if (!stroke) return;
     const size = clampNumber(stroke.brushSize, 1, 1, 15, 1);
+    const changedCells = [];
     const paintAt = (centerX, centerY) => {
       const start = -Math.floor((size - 1) / 2);
       for (let dy = 0; dy < size; dy++) {
@@ -2549,9 +2549,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           const key = cx + "," + cy;
           if (stroke.action === "open") {
             const cell = getCellFromPrivateMap(privateGridCache, stroke.materialId, cx, cy);
-            if (cell) stroke.draftOpened[key] = cell;
+            if (cell) {
+              stroke.draftOpened[key] = cell;
+              changedCells.push(cell);
+            }
           } else {
             delete stroke.draftOpened[key];
+            changedCells.push({ x: cx, y: cy, closed: true });
           }
         }
       }
@@ -2570,7 +2574,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     }
     stroke.last = { x, y };
-    this._draw(this.element.querySelector("#forge-grid-canvas"));
+    this._drawCells(changedCells);
     this._updateLabels();
   }
 
@@ -2628,6 +2632,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const stroke = this._brushStroke;
     if (!stroke) return;
     const size = clampNumber(stroke.brushSize, 1, 1, 15, 1);
+    const changedCells = [];
     const paintAt = (centerX, centerY) => {
       const previousMap = stroke.map;
       stroke.map = applyBrushStamp(
@@ -2641,10 +2646,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           if (cx >= 0 && cy >= 0 && cx < GRID_SIZE && cy < GRID_SIZE) {
             const key = cx + "," + cy;
             stroke.changed.add(key);
+            const cell = getCellFromPrivateMap(
+              stroke.map, stroke.materialId, cx, cy, stroke.resolver, stroke.palette
+            );
+            if (!cell) continue;
             if (cache && cache.map === previousMap && cache.materialId === stroke.materialId) {
-              const cell = getCellFromPrivateMap(stroke.map, stroke.materialId, cx, cy, stroke.resolver, stroke.palette);
-              if (cell) cache.cells[key] = cell;
+              cache.cells[key] = cell;
             }
+            changedCells.push(cell);
           }
         }
       }
@@ -2664,7 +2673,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     }
     stroke.last = { x, y };
-    this._draw(this.element.querySelector("#forge-grid-canvas"));
+    this._drawCells(changedCells);
   }
 
   async _finishBrushStroke() {
