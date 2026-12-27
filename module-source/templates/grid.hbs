@@ -1,63 +1,155 @@
-<section class="forge-grid-shell">
-  <header class="forge-grid-toolbar">
-    <div class="forge-grid-title">
-      <strong>Кузница — исследование материала</strong>
-      <span id="forge-module-version" class="forge-module-version" title="Установленная версия Fantasy Forge">v{{moduleVersion}}</span>
-      <span id="forge-opened-count">Раскрыто клеток: {{openedCount}}</span>
-      <button id="forge-diagnostics-export-btn" class="forge-diagnostics-export" type="button" title="GM соберёт диагностику со всех подключённых клиентов одним файлом; игрок скачивает только свои логи">
-        Скачать логи клиентов
-      </button>
+<section class="forge-grid-shell" data-ff-theme="forge">
+  <header class="ff-topbar">
+    <div class="ff-brand-row">
+      <div class="ff-brand">
+        <span class="ff-brand-mark" aria-hidden="true">⚒</span>
+        <div>
+          <strong>Кузница</strong>
+          <span class="ff-brand-subtitle">Исследование и создание изделий</span>
+        </div>
+        <span id="forge-module-version" class="forge-module-version" title="Установленная версия Fantasy Forge">v{{moduleVersion}}</span>
+      </div>
+      <div class="ff-top-actions">
+        <label class="ff-theme-control">Тема
+          <select id="ff-ui-theme" aria-label="Цветовая тема интерфейса">
+            <option value="forge">Кузница</option>
+            <option value="basalt">Базальт</option>
+            <option value="ember">Уголь и пламя</option>
+            <option value="moonstone">Лунный камень</option>
+          </select>
+        </label>
+        <span id="forge-opened-count" class="ff-opened-pill">Раскрыто клеток: {{openedCount}}</span>
+        <button id="forge-diagnostics-export-btn" class="ff-icon-action" type="button" data-ff-feedback="utility" title="Скачать диагностические логи клиентов" aria-label="Скачать диагностические логи">
+          <i class="fa-solid fa-file-arrow-down" aria-hidden="true"></i><span>Диагностика</span>
+        </button>
+      </div>
     </div>
-    <div class="forge-grid-selection">
-      <label>Материал
+
+    <div class="ff-context-row">
+      <label class="ff-context-field">Материал
         <select id="forge-material-select">{{#each materials}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
       </label>
-      <label>Тип предмета
+      <label class="ff-context-field">Изделие
         <select id="forge-item-select">{{#each itemTypes}}<option value="{{id}}">{{label}}</option>{{/each}}</select>
       </label>
-      <strong id="forge-selection-summary"></strong>
+      <strong id="forge-selection-summary" class="ff-selection-summary"></strong>
     </div>
+
     {{#if isActiveGM}}
-      <div class="forge-gm-progress-view">
-        <label>Просматривать сетку от имени
+      <div class="ff-gm-context-row">
+        <span class="ff-context-role"><i class="fa-solid fa-crown" aria-hidden="true"></i> Режим мастера</span>
+        <label class="ff-context-field">Профиль
           <select id="forge-gm-view-user">
             {{#each progressUsers}}<option value="{{id}}">{{label}}{{#if isGM}} (GM){{/if}}</option>{{/each}}
           </select>
         </label>
         {{#if privateMapAvailable}}
-          <label>Куда применять действия GM
+          <label class="ff-context-field">Действия влияют на
             <select id="forge-gm-open-scope">
-              <option value="selected">Только выбранный профиль</option>
-              <option value="all">Все профили (GM и игроки)</option>
+              <option value="selected">Выбранный профиль</option>
+              <option value="all">Все профили</option>
             </select>
           </label>
-          <button id="forge-gm-player-overlay-btn" type="button">Показать открытия игроков</button>
-          <span id="forge-gm-player-overlay-count" class="forge-editor-help">Открытия игроков: скрыты</span>
         {{/if}}
-        <span class="forge-editor-help">В режиме выбранного профиля клик, правая кнопка и кисть меняют только того, чью сетку сейчас просматриваешь. «Все профили» применяет действие ко всем сразу.</span>
+        <span class="ff-context-hint">Профиль задаёт цель кликов и кисти.</span>
       </div>
     {{/if}}
-    {{#if isActiveGM}}
-      {{#if privateMapAvailable}}
-      <section id="forge-gm-editor" class="forge-gm-editor">
-        <button id="forge-gm-tools-toggle" class="forge-gm-tools-toggle" type="button" aria-expanded="false">
-          Инструменты GM ▼
-        </button>
-        <div id="forge-gm-tools-panel" hidden>
-          <div class="forge-editor-seed">
-            <label for="forge-seed-input">Seed</label>
-            <input id="forge-seed-input" type="text" maxlength="128" placeholder="Seed генерации">
-            <button id="forge-seed-random" type="button">Новый случайный seed</button>
-            <label class="forge-reset-opened-option" title="Сбрасывает прогресс текущего материала у всех игроков, не затрагивая другие материалы">
-              <input id="forge-reset-opened" type="checkbox">
-              Закрыть открытые клетки текущего материала у всех игроков
-            </label>
-            <button id="forge-generate-btn" type="button">Сгенерировать сетку</button>
-          </div>
+  </header>
 
-          <details id="forge-generation-studio" class="forge-generation-studio" open>
-            <summary>Генерация рисунка и предпросмотр</summary>
-            <div class="forge-generation-layout">
+  <div class="ff-workspace">
+    <main class="ff-stage" aria-label="Рабочая область сетки кузницы">
+      <div class="forge-grid-canvas-wrap ff-grid-viewport">
+        <div class="ff-scene-layers" id="ff-scene-layers">
+          <div class="ff-scene-image-layer" data-ff-layer="image" aria-hidden="true">
+            <img id="ff-grid-image" alt="" hidden draggable="false">
+          </div>
+          <canvas id="forge-grid-canvas" class="ff-scene-layer ff-material-layer" data-ff-layer="material-mask" aria-label="Сетка кузницы"></canvas>
+          <canvas id="ff-effects-canvas" class="ff-scene-layer ff-effects-layer" data-ff-layer="effects" aria-hidden="true"></canvas>
+          <div id="ff-overlay-layer" class="ff-scene-layer ff-overlay-layer" data-ff-layer="overlays" aria-hidden="true"></div>
+        </div>
+        <div class="ff-stage-badges">
+          <span class="ff-stage-hint"><i class="fa-solid fa-hand" aria-hidden="true"></i> Перетаскивание: ЛКМ · Масштаб: колесо</span>
+          <span class="ff-stage-layer-hint">Слои сцены готовы к расширению</span>
+        </div>
+      </div>
+      <footer class="ff-stage-footer">
+        <div class="ff-zoom-controls">
+          <button type="button" data-action="zoom-out" data-ff-feedback="zoom" aria-label="Отдалить" title="Отдалить">−</button>
+          <span id="forge-zoom-value" aria-live="polite">100%</span>
+          <button type="button" data-action="zoom-in" data-ff-feedback="zoom" aria-label="Приблизить" title="Приблизить">+</button>
+          <button type="button" data-action="zoom-reset" data-ff-feedback="zoom" title="Сбросить положение и масштаб">Сброс камеры</button>
+        </div>
+        <span class="ff-stage-footer-status">100 × 100 · {{openedCount}} клеток открыто</span>
+      </footer>
+    </main>
+
+    <aside class="ff-sidebar" aria-label="Панель инструментов кузницы">
+      <nav class="tabs ff-tab-nav" data-group="workspace" aria-label="Разделы кузницы">
+        <a class="item" data-tab="grid" data-ff-feedback="tab"><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i><span>Сетка</span></a>
+        {{#if isActiveGM}}
+          <a class="item" data-tab="design" data-ff-feedback="tab"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>Конструктор</span></a>
+          <a class="item" data-tab="players" data-ff-feedback="tab"><i class="fa-solid fa-users" aria-hidden="true"></i><span>Игроки</span></a>
+          <a class="item" data-tab="tools" data-ff-feedback="tab"><i class="fa-solid fa-hammer" aria-hidden="true"></i><span>Инструменты</span></a>
+          <a class="item" data-tab="rules" data-ff-feedback="tab"><i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Правила</span></a>
+        {{else}}
+          <a class="item" data-tab="progress" data-ff-feedback="tab"><i class="fa-solid fa-chart-simple" aria-hidden="true"></i><span>Мои открытия</span></a>
+        {{/if}}
+      </nav>
+
+      <div class="ff-tab-content">
+        <section class="tab ff-tab-panel {{tabs.grid.cssClass}}" data-group="workspace" data-tab="grid">
+          <div class="ff-panel-scroll">
+            <section class="ff-card ff-card-compact">
+              <div class="ff-card-heading"><div><h3>Исследование</h3><p>Текущая сетка и быстрые действия</p></div><span class="ff-section-icon"><i class="fa-solid fa-compass" aria-hidden="true"></i></span></div>
+              <div class="ff-kpi-grid">
+                <div class="ff-kpi"><span>Материал</span><strong id="ff-current-material">{{#each materials}}{{#if @first}}{{label}}{{/if}}{{/each}}</strong></div>
+                <div class="ff-kpi"><span>Открыто в профиле</span><strong>{{openedCount}} / 10 000</strong></div>
+              </div>
+              {{#if isActiveGM}}
+                <p class="ff-help">Клик по скрытой клетке открывает её выбранному профилю. Правая кнопка закрывает клетку. Для массовых открытий используй прогресс-кисть в разделе «Инструменты».</p>
+              {{else}}
+                <p class="ff-help">Исследуй сетку, открывая клетки. Результаты остаются в твоём личном прогрессе и синхронизируются с мастером.</p>
+              {{/if}}
+            </section>
+            {{#if isActiveGM}}
+              <section class="ff-card ff-card-compact">
+                <div class="ff-card-heading"><div><h3>Схема открытий игроков</h3><p>Сводка по выбранному материалу</p></div></div>
+                <button id="forge-gm-player-overlay-btn" class="ff-primary-button" type="button" data-ff-feedback="toggle">Показать открытия игроков</button>
+                <span id="forge-gm-player-overlay-count" class="ff-help">Открытия игроков: скрыты</span>
+              </section>
+            {{/if}}
+            <section class="ff-card ff-card-compact">
+              <div class="ff-card-heading"><div><h3>Слои рабочей сцены</h3><p>Архитектура для будущих визуальных режимов</p></div></div>
+              <div class="ff-layer-list">
+                <span><i class="fa-solid fa-image" aria-hidden="true"></i> Изображение / фон <em>подготовлен</em></span>
+                <span><i class="fa-solid fa-border-all" aria-hidden="true"></i> Сетка и маска материала <em>активен</em></span>
+                <span><i class="fa-solid fa-eye" aria-hidden="true"></i> Открытия и отметки игроков <em>активен</em></span>
+                <span><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Эффекты и анимации <em>подготовлен</em></span>
+              </div>
+              <p class="ff-help">В будущем изображение сможет постепенно проявляться в открытых клетках. Сейчас сетка продолжает работать в цветовом режиме без изменения сохранённых данных.</p>
+            </section>
+          </div>
+        </section>
+
+        {{#if isActiveGM}}
+          {{#if privateMapAvailable}}
+            <div id="forge-gm-editor" class="ff-editor-root">
+              <section class="tab ff-tab-panel {{tabs.design.cssClass}}" data-group="workspace" data-tab="design">
+                <div class="ff-panel-scroll">
+                  <section class="ff-card">
+                    <div class="ff-card-heading"><div><h3>Генерация рисунка</h3><p>Настрой внешний вид скрытой сетки</p></div><span class="ff-section-icon"><i class="fa-solid fa-shapes" aria-hidden="true"></i></span></div>
+                    <div class="forge-editor-seed">
+                      <label for="forge-seed-input">Seed</label>
+                      <input id="forge-seed-input" type="text" maxlength="128" placeholder="Seed генерации">
+                      <button id="forge-seed-random" type="button" data-ff-feedback="action">Новый seed</button>
+                      <label class="forge-reset-opened-option" title="Сбрасывает прогресс текущего материала у всех игроков, не затрагивая другие материалы">
+                        <input id="forge-reset-opened" type="checkbox">
+                        Закрыть открытия материала у всех
+                      </label>
+                      <button id="forge-generate-btn" class="ff-primary-button" type="button" data-ff-feedback="action">Сгенерировать сетку</button>
+                    </div>
+                    <div class="ff-generation-body">
+                      <div class="forge-generation-layout">
               <div class="forge-generation-controls">
                 <label class="forge-generation-field">
                   <span>Тип рельефа</span>
@@ -120,56 +212,21 @@
                 <p class="forge-editor-help">Предпросмотр использует тот же seed, материал, цвета и параметры, что и будущая сетка.</p>
               </div>
             </div>
-          </details>
-
-          <details id="forge-brush-tools" class="forge-brush-tools">
-            <summary>Ручная правка уже созданной сетки</summary>
-            <div class="forge-brush-controls">
-              <button id="forge-open-grid-btn" type="button">Показать всю сетку GM</button>
-              <button id="forge-brush-mode-btn" type="button">Кисть ВЫКЛ</button>
-              <label>Размер кисти <input id="forge-brush-size" type="number" min="1" max="15" step="1" value="1"></label>
-              <button id="forge-progress-brush-mode-btn" type="button">Кисть прогресса ВЫКЛ</button>
-              <label>Действие кисти прогресса
-                <select id="forge-progress-brush-action">
-                  <option value="open">Открывать клетки</option>
-                  <option value="close">Закрывать клетки</option>
-                </select>
-              </label>
-              <div class="forge-brush-color-picker">
-                <label class="forge-brush-color-picker-label">Цвет кисти</label>
-                <button id="forge-brush-color-index" class="forge-brush-color-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
-                  Выбрать цвет
-                </button>
-                <div id="forge-brush-color-picker-panel" class="forge-brush-color-picker-panel" role="listbox" aria-label="Цвета, присутствующие на сетке" hidden>
-                  <div id="forge-brush-color-options" class="forge-brush-color-options"></div>
-                  <div class="forge-brush-color-picker-footer">
-                    <button id="forge-brush-color-page-prev" type="button" aria-label="Предыдущие цвета">‹</button>
-                    <span id="forge-brush-color-page-label">Цвета сетки</span>
-                    <button id="forge-brush-color-page-next" type="button" aria-label="Следующие цвета">›</button>
-                  </div>
+                    </div>
+                  </section>
+                  <section class="ff-card ff-card-compact">
+                    <div class="ff-card-heading"><div><h3>Область применения генерации</h3><p>Меняется только выбранный материал</p></div></div>
+                    <p class="ff-help">Seed, настройки, палитра и ручные мазки хранятся отдельно для каждого материала. При отключённом сбросе уже открытые клетки останутся открытыми и пересчитаются по новому рисунку.</p>
+                  </section>
                 </div>
-              </div>
-            </div>
-            <p class="forge-editor-help">Кисть цвета меняет скрытый рисунок GM. Кисть прогресса и одиночный клик используют общий режим «Открытия от GM»: только профили GM либо все профили GM и игроков. Правая кнопка мыши закрывает клетку в том же режиме.</p>
-          </details>
+              </section>
 
-          <details id="forge-pattern-library" class="forge-pattern-library">
-            <summary>Библиотека паттернов GM</summary>
-            <div class="forge-pattern-library-controls">
-              <label>Название нового паттерна
-                <input id="forge-pattern-name" type="text" maxlength="80" placeholder="Например: Серебро — морозный узор">
-              </label>
-              <button id="forge-pattern-save" type="button">Сохранить текущий паттерн</button>
-              <label>Сохранённые паттерны
-                <select id="forge-pattern-library-list"></select>
-              </label>
-              <button id="forge-pattern-apply" type="button" disabled>Скопировать в текущий материал</button>
-              <button id="forge-pattern-delete" type="button" disabled>Удалить из библиотеки</button>
-              <span id="forge-pattern-library-status" class="forge-editor-help">Библиотека пока пуста.</span>
-            </div>
-            <p class="forge-editor-help">Сохраняются название, seed, параметры, палитра и ручные мазки кисти. Выбранный паттерн загружается в предпросмотр, а копирование изменяет только выбранный материал.</p>
-          </details>
-          <section class="forge-progress-copy">
+              <section class="tab ff-tab-panel {{tabs.players.cssClass}}" data-group="workspace" data-tab="players">
+                <div class="ff-panel-scroll">
+                  <section class="ff-card">
+                    <div class="ff-card-heading"><div><h3>Профили и прогресс</h3><p>Управление открытиями участников мира</p></div><span class="ff-section-icon"><i class="fa-solid fa-users" aria-hidden="true"></i></span></div>
+                    <p class="ff-help">Выбранный профиль задаётся в верхней панели. Здесь можно передавать знания между участниками, не стирая уже изученное.</p>
+                    <section class="forge-progress-copy">
             <strong>Копирование прогресса между профилями</strong>
             <label>Скопировать от
               <select id="forge-progress-copy-from">
@@ -196,19 +253,108 @@
             <button id="forge-progress-copy-btn" type="button">Перенести прогресс</button>
             <p class="forge-editor-help">«Заменить» полностью заменяет выбранные сетки. «Добавить» объединяет открытия: клетки получателя сохраняются, к ним добавляются все клетки источника. Повторное обучение не дублирует открытия. При выборе одного материала остальные сетки не затрагиваются.</p>
           </section>
-        </div>
-      </section>
-      {{else}}
-      <p class="forge-editor-help">Приватная карта GM недоступна на этом клиенте. Сетка не будет пересоздана автоматически.</p>
-      {{/if}}
-    {{/if}}
-    <div class="forge-grid-nav">
-      <span class="forge-grid-help">Колесо мыши — масштаб · зажми ЛКМ и двигай — перемещение</span>
-      <button type="button" data-action="zoom-out" title="Отдалить">−</button>
-      <span id="forge-zoom-value">100%</span>
-      <button type="button" data-action="zoom-in" title="Приблизить">+</button>
-      <button type="button" data-action="zoom-reset" title="Сброс масштаба и позиции">Сброс</button>
-    </div>
-  </header>
-  <div class="forge-grid-canvas-wrap"><canvas id="forge-grid-canvas" aria-label="Сетка кузницы"></canvas></div>
+                  </section>
+                </div>
+              </section>
+
+              <section class="tab ff-tab-panel {{tabs.tools.cssClass}}" data-group="workspace" data-tab="tools">
+                <div class="ff-panel-scroll">
+                  <section class="ff-card">
+                    <div class="ff-card-heading"><div><h3>Ручная правка скрытой карты</h3><p>Изменяй рисунок и прогресс независимо</p></div><span class="ff-section-icon"><i class="fa-solid fa-brush" aria-hidden="true"></i></span></div>
+                    <div class="forge-brush-controls">
+              <button id="forge-open-grid-btn" type="button">Показать всю сетку GM</button>
+              <button id="forge-brush-mode-btn" type="button">Кисть ВЫКЛ</button>
+              <label>Размер кисти <input id="forge-brush-size" type="number" min="1" max="15" step="1" value="1"></label>
+              <button id="forge-progress-brush-mode-btn" type="button">Кисть прогресса ВЫКЛ</button>
+              <label>Действие кисти прогресса
+                <select id="forge-progress-brush-action">
+                  <option value="open">Открывать клетки</option>
+                  <option value="close">Закрывать клетки</option>
+                </select>
+              </label>
+              <div class="forge-brush-color-picker">
+                <label class="forge-brush-color-picker-label">Цвет кисти</label>
+                <button id="forge-brush-color-index" class="forge-brush-color-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+                  Выбрать цвет
+                </button>
+                <div id="forge-brush-color-picker-panel" class="forge-brush-color-picker-panel" role="listbox" aria-label="Цвета, присутствующие на сетке" hidden>
+                  <div id="forge-brush-color-options" class="forge-brush-color-options"></div>
+                  <div class="forge-brush-color-picker-footer">
+                    <button id="forge-brush-color-page-prev" type="button" aria-label="Предыдущие цвета">‹</button>
+                    <span id="forge-brush-color-page-label">Цвета сетки</span>
+                    <button id="forge-brush-color-page-next" type="button" aria-label="Следующие цвета">›</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="forge-editor-help">Кисть цвета меняет скрытый рисунок GM. Кисть прогресса и одиночный клик используют общий режим «Открытия от GM»: только профили GM либо все профили GM и игроков. Правая кнопка мыши закрывает клетку в том же режиме.</p>
+                  </section>
+                  <section class="ff-card ff-card-compact">
+                    <div class="ff-card-heading"><div><h3>Кузнечные инструменты</h3><p>Будущая система форм воздействия</p></div><span class="ff-planned-tag">Планируется</span></div>
+                    <p class="ff-help">Редактор форм инструмента будет задавать геометрию раскрываемой области. Мастерство кузнеца отдельно определит площадь/количество клеток.</p>
+                    <div class="ff-future-grid"><span>Молот</span><span>Зубило</span><span>Клещи</span><span>Специальные формы</span></div>
+                  </section>
+                </div>
+              </section>
+
+              <section class="tab ff-tab-panel {{tabs.rules.cssClass}}" data-group="workspace" data-tab="rules">
+                <div class="ff-panel-scroll">
+                  <section class="ff-card">
+                    <div class="ff-card-heading"><div><h3>Библиотека паттернов</h3><p>Сохраняй и применяй рисунки материалов</p></div><span class="ff-section-icon"><i class="fa-solid fa-book-bookmark" aria-hidden="true"></i></span></div>
+                    <div class="forge-pattern-library-controls">
+              <label>Название нового паттерна
+                <input id="forge-pattern-name" type="text" maxlength="80" placeholder="Например: Серебро — морозный узор">
+              </label>
+              <button id="forge-pattern-save" type="button">Сохранить текущий паттерн</button>
+              <label>Сохранённые паттерны
+                <select id="forge-pattern-library-list"></select>
+              </label>
+              <button id="forge-pattern-apply" type="button" disabled>Скопировать в текущий материал</button>
+              <button id="forge-pattern-delete" type="button" disabled>Удалить из библиотеки</button>
+              <span id="forge-pattern-library-status" class="forge-editor-help">Библиотека пока пуста.</span>
+            </div>
+            <p class="forge-editor-help">Сохраняются название, seed, параметры, палитра и ручные мазки кисти. Выбранный паттерн загружается в предпросмотр, а копирование изменяет только выбранный материал.</p>
+                  </section>
+                  <section class="ff-card">
+                    <div class="ff-card-heading"><div><h3>Игровые правила</h3><p>Механики будущих этапов</p></div><span class="ff-planned-tag">Планируется</span></div>
+                    <div class="ff-future-row"><strong>Качество изделия</strong><span>Независимо от типа предмета</span></div>
+                    <div class="ff-future-row"><strong>Характеристики</strong><span>Отдельная сетка параметров</span></div>
+                    <div class="ff-future-row"><strong>Особые клетки</strong><span>Редкие эффекты и усиления</span></div>
+                    <div class="ff-future-row"><strong>15+ материалов</strong><span>Расширяемая библиотека руд</span></div>
+                  </section>
+                </div>
+              </section>
+            </div>
+          {{else}}
+            <div class="ff-tab-content ff-private-unavailable">
+              <section class="ff-card ff-warning-card">
+                <h3>Приватная карта недоступна</h3>
+                <p>Локальные данные активного GM не найдены. Fantasy Forge не будет автоматически генерировать новую карту, чтобы не потерять старые открытия.</p>
+              </section>
+            </div>
+          {{/if}}
+        {{else}}
+          <section class="tab ff-tab-panel {{tabs.progress.cssClass}}" data-group="workspace" data-tab="progress">
+            <div class="ff-panel-scroll">
+              <section class="ff-card">
+                <div class="ff-card-heading"><div><h3>Мои открытия</h3><p>Личный исследовательский прогресс</p></div><span class="ff-section-icon"><i class="fa-solid fa-chart-simple" aria-hidden="true"></i></span></div>
+                <div class="ff-progress-material-list">
+                  {{#each materialProgress}}
+                    <div class="ff-progress-material-row"><span>{{label}}</span><strong>{{count}} / 10 000</strong><div class="ff-progress-track"><i style="width: {{percent}}%"></i></div></div>
+                  {{/each}}
+                </div>
+                <p class="ff-help">Открытия принадлежат твоему профилю. Мастер может поделиться с тобой знаниями через систему обучения.</p>
+              </section>
+              <section class="ff-card ff-card-compact">
+                <div class="ff-card-heading"><div><h3>Моя кузница</h3><p>Будущие игровые возможности</p></div><span class="ff-planned-tag">Планируется</span></div>
+                <div class="ff-future-row"><strong>Мастерство кузнеца</strong><span>Влияет на число открываемых клеток</span></div>
+                <div class="ff-future-row"><strong>Кузнечные инструменты</strong><span>Определяют форму открытия</span></div>
+                <div class="ff-future-row"><strong>Качество и свойства</strong><span>Отдельные игровые параметры</span></div>
+              </section>
+            </div>
+          </section>
+        {{/if}}
+      </div>
+    </aside>
+  </div>
 </section>
