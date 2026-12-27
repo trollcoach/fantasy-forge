@@ -586,6 +586,27 @@ test("simultaneous duplicate reveals for the same cell emit only one public upda
   assert.equal(second.revision, 1);
 });
 
+test("two players opening the same cell concurrently each receive the same result in their own profile", async () => {
+  const runtime = createRuntimeHarness();
+  runtime.addUser({ id: "player-2", active: true, isGM: false, isBanned: false });
+  await runtime.start();
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+
+  const [first, second] = await Promise.all([
+    reveal({ x: 31, y: 32, material: "steel" }, { sender: { id: "player-1" } }),
+    reveal({ x: 31, y: 32, material: "steel" }, { sender: { id: "player-2" } })
+  ]);
+
+  const privateMap = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
+  assert.deepEqual(privateMap.progressByUser["player-1"].steel, [3231]);
+  assert.deepEqual(privateMap.progressByUser["player-2"].steel, [3231]);
+  assert.equal(privateMap.progressRevision, 2);
+  assert.equal(runtime.socketEvents.length, 2);
+  assert.equal(first.openedByMaterial.steel["31,32"].result, second.openedByMaterial.steel["31,32"].result);
+  assert.equal(first.userId, "player-1");
+  assert.equal(second.userId, "player-2");
+});
+
 
 test("GM private full-grid view ignores ordinary public-reveal clicks", () => {
   const hiddenCellState = grid.sanitizePublicState({ revision: 0, openedByMaterial: {} });
