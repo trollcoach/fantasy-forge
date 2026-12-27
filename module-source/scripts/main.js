@@ -3606,12 +3606,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._finishProgressStroke();
       }
       if (completedPan) {
-        this._suppressNextCanvasClick = true;
-        if (this._suppressCanvasClickTimer) window.clearTimeout(this._suppressCanvasClickTimer);
-        this._suppressCanvasClickTimer = window.setTimeout(() => {
-          this._suppressCanvasClickTimer = null;
-          this._suppressNextCanvasClick = false;
-        }, 0);
+        if (wasPointerUp) {
+          this._suppressNextCanvasClick = true;
+          if (this._suppressCanvasClickTimer) window.clearTimeout(this._suppressCanvasClickTimer);
+          this._suppressCanvasClickTimer = window.setTimeout(() => {
+            this._suppressCanvasClickTimer = null;
+            this._suppressNextCanvasClick = false;
+          }, 0);
+        }
         this._persistCamera();
         recordForgeDiagnostic("canvas_pan_completed", {
           materialId: this._material || MATERIALS[0].id,
