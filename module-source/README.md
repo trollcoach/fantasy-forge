@@ -103,3 +103,13 @@ The seed-generation and pattern-library reset checkbox is scoped to the currentl
 - Include semantic colour-name changes in the shared-state diff and redraw logic.
 - Add regression tests for per-player material resets, removed helper references, and immediate incremental/full canvas redraw behaviour.
 
+## v0.2.17 — GM reveal scope, all-player overlay and diagnostics
+
+- The GM's ordinary cell click, right-click close and progress brush share a persisted world setting: apply actions to all GM profiles only, or to every existing GM and player profile.
+- The GM canvas can show a schematic, hatched union of all player-discovered cells for the selected material. It reveals only coordinates and the number of players who discovered a cell, never the player's actual cell result or colour. The overlay refreshes even while the GM is viewing a different user's profile.
+- Cell click responses now explicitly repaint the affected cell immediately in the originating client instead of relying only on the shared-state diff path.
+- Generation no longer requires a stale-preview confirmation click. The Generate button commits the current Seed, material, palette and settings in one action, whether the private GM grid is currently shown or hidden.
+- A one-click "Download diagnostics" button is visible to GMs and players. It exports a JSON bundle with the browser console (debug/info/warn/error/log), uncaught window errors, unhandled promise rejections, Foundry/system/world/module metadata, viewport information and Fantasy Forge operation events.
+- Diagnostic serialization bounds the buffer and redacts seed values, tokens, passwords, private map data and per-user progress arrays. The export collects this browser client only; server terminal logs and other users' separate browser consoles are not accessible to a page.
+- Regression tests cover GM-only versus GM+players writes, mass close, overlay union counts, GM overlay refresh for another player's profile, diagnostic redaction, direct redraw wiring and one-click generation.
+

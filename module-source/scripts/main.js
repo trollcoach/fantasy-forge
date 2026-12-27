@@ -3,6 +3,7 @@ const SOCKET = `module.${MODULE_ID}`;
 const STATE_KEY = "sharedGridState";
 const SEED_KEY = "gmPrivateGridSeed";
 const MAP_KEY = "gmPrivateGridData";
+const GM_OPEN_SCOPE_KEY = "gmOpenScope";
 const GRID_SIZE = 100;
 const GRID_CELLS = GRID_SIZE * GRID_SIZE;
 const PRIVATE_SCHEMA_VERSION = 5;
@@ -230,6 +231,68 @@ function setUserProgressCells(privateMap, userId, materialId, rawIndices, action
     map: { ...normalized, progressByUser: nextProgress, progressRevision: normalized.progressRevision + 1 },
     changed: true
   };
+}
+function setProgressForUsers(privateMap, userIds, materialId, rawIndices, action = "open") {
+  if (!privateMap || !getMaterial(materialId) || !["open", "close"].includes(action)) {
+    throw new Error("Некорректные параметры массового изменения прогресса.");
+  }
+  const normalized = normalizePrivateMap(privateMap, getMaterialSeed(privateMap, materialId));
+  const ids = [...new Set((Array.isArray(userIds) ? userIds : []).map(normalizeUserId).filter(Boolean))];
+  const indices = normalizeProgressIndices(rawIndices);
+  if (!ids.length || !indices.length) return { map: normalized, changed: false, affectedUsers: [] };
+
+  const nextProgress = { ...normalized.progressByUser };
+  let changed = false;
+  for (const userId of ids) {
+    const currentUser = nextProgress[userId] ?? {};
+    const current = new Set(normalizeProgressIndices(currentUser[materialId]));
+    let userChanged = false;
+    for (const index of indices) {
+      if (action === "open" && !current.has(index)) {
+        current.add(index);
+        userChanged = true;
+      } else if (action === "close" && current.delete(index)) {
+        userChanged = true;
+      }
+    }
+    if (!userChanged) continue;
+
+    changed = true;
+    const nextMaterials = { ...currentUser };
+    const nextIndices = [...current].sort((a, b) => a - b);
+    if (nextIndices.length) nextMaterials[materialId] = nextIndices;
+    else delete nextMaterials[materialId];
+    if (Object.keys(nextMaterials).length) nextProgress[userId] = nextMaterials;
+    else delete nextProgress[userId];
+  }
+  if (!changed) return { map: normalized, changed: false, affectedUsers: ids };
+  return {
+    map: {
+      ...normalized,
+      progressByUser: nextProgress,
+      progressRevision: normalized.progressRevision + 1
+    },
+    changed: true,
+    affectedUsers: ids
+  };
+}
+function buildPlayersProgressOverlay(privateMap, materialId, users = []) {
+  if (!privateMap || !getMaterial(materialId)) return {};
+  const playerIds = new Set(
+    (Array.isArray(users) ? users : [])
+      .filter(user => user && !user.isGM && !user.isBanned)
+      .map(user => normalizeUserId(user.id))
+      .filter(Boolean)
+  );
+  const counts = {};
+  for (const [userId, materials] of Object.entries(privateMap.progressByUser ?? {})) {
+    if (!playerIds.has(userId)) continue;
+    for (const index of normalizeProgressIndices(materials?.[materialId])) {
+      const key = (index % GRID_SIZE) + "," + Math.floor(index / GRID_SIZE);
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+  }
+  return counts;
 }
 function copyUserProgress(privateMap, sourceUserId, targetUserId) {
   const sourceId = normalizeUserId(sourceUserId), targetId = normalizeUserId(targetUserId);
@@ -1067,11 +1130,20 @@ function assertValidRequester(user) {
   }
   return user;
 }
-function getWorldUserIds() {
-  const users = game.users?.contents
+function getWorldUsers() {
+  return game.users?.contents
     ? Array.from(game.users.contents)
     : game.users ? Array.from(game.users) : [];
-  return users.filter(user => user && !user.isBanned).map(user => user.id).filter(Boolean);
+}
+function getWorldUserIds() {
+  return getWorldUsers().filter(user => user && !user.isBanned).map(user => user.id).filter(Boolean);
+}
+function getProgressScopeUserIds(scope) {
+  const users = getWorldUsers().filter(user => user && !user.isBanned);
+  const selected = scope === "all"
+    ? users
+    : users.filter(user => user.isGM);
+  return [...new Set(selected.map(user => normalizeUserId(user.id)).filter(Boolean))];
 }
 function getStoredPublicState(userId = game.user?.id, privateMap = privateGridCache) {
   return buildUserProgressView(privateMap, userId);
@@ -1222,26 +1294,38 @@ async function updateUserProgressNow(payload, requester) {
   }
   if (!user.isGM && action !== "open") throw new Error("Игрок может только открывать клетки своего прогресса.");
 
-  // A player's identity always comes from Foundry's authenticated query sender.
-  // Only an authenticated GM may select another user's profile.
-  const targetUserId = user.isGM ? normalizeUserId(payload.userId) || user.id : user.id;
-  const target = game.users?.get(targetUserId);
-  if (!target || target.isBanned) throw new Error("Выбранный профиль игрока недоступен.");
-
+  // Player identity always comes from Foundry's authenticated query sender.
+  // A GM can apply the same cell action to every GM profile or every world user.
   const privateMap = await ensurePrivateGrid();
   const index = y * GRID_SIZE + x;
-  const result = setUserProgressCells(privateMap, targetUserId, materialId, [index], action);
-  if (!result.changed) return buildUserProgressView(privateMap, targetUserId);
+  const scope = user.isGM ? (payload.scope === "all" ? "all" : "gm") : "self";
+  const targetUserIds = user.isGM ? getProgressScopeUserIds(scope) : [user.id];
+  if (!targetUserIds.length) throw new Error("Не найдены профили для выбранного режима открытия.");
+
+  const result = user.isGM
+    ? setProgressForUsers(privateMap, targetUserIds, materialId, [index], action)
+    : setUserProgressCells(privateMap, user.id, materialId, [index], action);
+  const viewUserId = user.isGM ? user.id : user.id;
+  if (!result.changed) return buildUserProgressView(privateMap, viewUserId);
 
   await persistPrivateMap(result.map);
-  const view = buildUserProgressView(privateGridCache, targetUserId);
+  const view = buildUserProgressView(privateGridCache, viewUserId);
+  if (user.isGM) {
+    const app = Object.values(ui.windows ?? {}).find(entry => entry instanceof ForgeGridApp);
+    if (app) {
+      app._viewUserId = user.id;
+      const select = app.element?.querySelector("#forge-gm-view-user");
+      if (select) select.value = user.id;
+      ForgeGridApp.gmViewUserId = user.id;
+    }
+  }
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
 
   console.debug(
     "[Fantasy Forge] Cell " + action + ": " + materialId + " (" + x + ", " + y +
-    "); requester=" + user.id + "; target=" + targetUserId +
-    "; revision=" + privateGridCache.progressRevision
+    "); requester=" + user.id + "; scope=" + scope +
+    "; targets=" + targetUserIds.length + "; revision=" + privateGridCache.progressRevision
   );
   return view;
 }
@@ -1258,16 +1342,27 @@ function enqueueReveal(payload, requester) {
 function enqueueProgressCellChange(payload, requester) {
   return enqueueProgressOperation(() => updateUserProgressNow(payload, requester));
 }
-async function saveUserProgressCells(userId, materialId, indices, action = "open") {
+async function saveUserProgressCells(materialId, indices, action = "open", scope = "gm") {
   assertCurrentAuthority();
-  const targetId = normalizeUserId(userId);
-  const target = game.users?.get(targetId);
-  if (!target || target.isBanned) throw new Error("Выбранный профиль игрока недоступен.");
+  const targetUserIds = getProgressScopeUserIds(scope === "all" ? "all" : "gm");
+  if (!targetUserIds.length) throw new Error("Не найдены профили для изменения прогресса.");
   const privateMap = await ensurePrivateGrid();
-  const result = setUserProgressCells(privateMap, targetId, materialId, indices, action);
-  if (!result.changed) return buildUserProgressView(privateMap, targetId);
+  const result = setProgressForUsers(privateMap, targetUserIds, materialId, indices, action);
+  if (!result.changed) return buildUserProgressView(privateMap, game.user.id);
   await persistPrivateMap(result.map);
-  const view = buildUserProgressView(privateGridCache, targetId);
+  recordForgeDiagnostic("progress_brush_saved", {
+    scope: scope === "all" ? "all" : "gm",
+    materialId, action, cells: normalizeProgressIndices(indices).length,
+    targetProfiles: targetUserIds.length
+  });
+  const app = Object.values(ui.windows ?? {}).find(entry => entry instanceof ForgeGridApp);
+  if (app) {
+    app._viewUserId = game.user.id;
+    const select = app.element?.querySelector("#forge-gm-view-user");
+    if (select) select.value = game.user.id;
+    ForgeGridApp.gmViewUserId = game.user.id;
+  }
+  const view = buildUserProgressView(privateGridCache, game.user.id);
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
   return view;
@@ -1311,6 +1406,10 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, STATE_KEY, {
     name: "Публичные раскрытые клетки", scope: "world", config: false,
     type: Object, default: { schemaVersion: 3, revision: 0 }
+  });
+  game.settings.register(MODULE_ID, GM_OPEN_SCOPE_KEY, {
+    name: "Область открытий GM", scope: "world", config: false,
+    type: String, default: "gm"
   });
   game.settings.register(MODULE_ID, SEED_KEY, {
     name: "Секретный seed (GM)", scope: "client", config: false, type: String, default: ""
@@ -1364,6 +1463,222 @@ function bindGridSocket() {
   });
 }
 
+
+const DIAGNOSTICS_MAX_ENTRIES = 2000;
+const DIAGNOSTICS_MAX_ENTRY_CHARS = 10000;
+const diagnosticsBuffer = [];
+let diagnosticsCaptureInstalled = false;
+
+function redactDiagnosticString(value) {
+  return String(value ?? "")
+    .replace(/((?:seed|password|token|secret|authorization|api[_-]?key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1[REDACTED]")
+    .slice(0, DIAGNOSTICS_MAX_ENTRY_CHARS);
+}
+function serializeDiagnosticValue(value, depth = 0, seen = new WeakSet()) {
+  if (value === null || value === undefined) return value ?? null;
+  if (typeof value === "string") return redactDiagnosticString(value);
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (typeof value === "bigint") return String(value);
+  if (typeof value === "function") return "[Function]";
+  if (typeof value !== "object") return String(value);
+  if (value instanceof Error) {
+    return {
+      name: redactDiagnosticString(value.name || "Error"),
+      message: redactDiagnosticString(value.message || ""),
+      stack: redactDiagnosticString(value.stack || "")
+    };
+  }
+  if (depth >= 4) return "[Max depth]";
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.slice(0, 40).map(item => serializeDiagnosticValue(item, depth + 1, seen));
+  }
+  if (value instanceof Date) return value.toISOString();
+  const output = {};
+  const secretKey = /password|token|secret|authorization|api.?key|progressByUser|gmPrivateGrid|privateGridData|privateGridCache|privateMap|overridesByMaterial|seed/i;
+  let count = 0;
+  for (const [key, item] of Object.entries(value)) {
+    if (count++ >= 60) { output.__truncated__ = true; break; }
+    if (secretKey.test(key)) {
+      output[key] = "[REDACTED]";
+      continue;
+    }
+    output[key] = serializeDiagnosticValue(item, depth + 1, seen);
+  }
+  return output;
+}
+function pushDiagnosticEntry(level, source, args) {
+  try {
+    const data = (Array.isArray(args) ? args : [args])
+      .map(value => serializeDiagnosticValue(value));
+    let message = data.map(value => {
+      if (typeof value === "string") return value;
+      try { return JSON.stringify(value); }
+      catch (_) { return String(value); }
+    }).join(" ");
+    message = redactDiagnosticString(message);
+    const entry = {
+      timestamp: new Date().toISOString(),
+      level: String(level || "INFO").toUpperCase(),
+      source: String(source || "unknown"),
+      message,
+      data
+    };
+    diagnosticsBuffer.push(entry);
+    if (diagnosticsBuffer.length > DIAGNOSTICS_MAX_ENTRIES) {
+      diagnosticsBuffer.splice(0, diagnosticsBuffer.length - DIAGNOSTICS_MAX_ENTRIES);
+    }
+  } catch (_) {
+    // Diagnostic collection must never interfere with normal Foundry operation.
+  }
+}
+function recordForgeDiagnostic(event, details = {}, level = "INFO") {
+  pushDiagnosticEntry(level, "fantasy-forge", [{ event, ...details }]);
+}
+function installDiagnosticsCapture() {
+  if (diagnosticsCaptureInstalled || !window?.addEventListener || typeof console !== "object") return false;
+  diagnosticsCaptureInstalled = true;
+  for (const level of ["debug", "info", "warn", "error", "log", "trace", "table", "dir"]) {
+    const original = console[level];
+    if (typeof original !== "function") continue;
+    try {
+      console[level] = function (...args) {
+        pushDiagnosticEntry(level, "console." + level, args);
+        return original.apply(this, args);
+      };
+    } catch (_) {
+      // Some browser consoles expose non-writable methods; error listeners remain active.
+    }
+  }
+  window.addEventListener("error", event => {
+    pushDiagnosticEntry("ERROR", "window.error", [{
+      message: event?.message || "Uncaught window/resource error",
+      filename: event?.filename || event?.target?.src || event?.target?.href || "",
+      line: event?.lineno || 0,
+      column: event?.colno || 0,
+      target: event?.target?.tagName || "",
+      error: event?.error || null
+    }]);
+  }, true);
+  window.addEventListener("unhandledrejection", event => {
+    pushDiagnosticEntry("ERROR", "window.unhandledrejection", [{
+      reason: event?.reason || "Unhandled promise rejection"
+    }]);
+  });
+  window.addEventListener("rejectionhandled", event => {
+    pushDiagnosticEntry("WARN", "window.rejectionhandled", [{
+      reason: event?.reason || "Previously unhandled rejection was handled"
+    }]);
+  });
+  window.addEventListener("securitypolicyviolation", event => {
+    pushDiagnosticEntry("ERROR", "window.securitypolicyviolation", [{
+      directive: event?.effectiveDirective || "",
+      blockedURI: event?.blockedURI || "",
+      sourceFile: event?.sourceFile || "",
+      line: event?.lineNumber || 0
+    }]);
+  });
+  pushDiagnosticEntry("INFO", "fantasy-forge.diagnostics", ["Browser console and global error capture installed."]);
+  return true;
+}
+function getCollectionValues(collection) {
+  if (!collection) return [];
+  if (Array.isArray(collection)) return collection;
+  if (Array.isArray(collection.contents)) return collection.contents;
+  if (typeof collection.values === "function") {
+    try { return Array.from(collection.values()); } catch (_) {}
+  }
+  try { return Array.from(collection); } catch (_) { return []; }
+}
+function buildDiagnosticsBundle(app = null) {
+  const activeGM = getActiveGM();
+  const modules = getCollectionValues(game.modules)
+    .filter(module => module?.active)
+    .map(module => ({
+      id: module.id,
+      title: module.title || module.id,
+      version: module.version || "unknown"
+    }));
+  const materialId = app?._material || MATERIALS[0].id;
+  const openedCount = app
+    ? Object.keys(app._opened?.() ?? {}).length
+    : countOpenedCells(ForgeGridApp?.sharedState);
+  return {
+    format: "fantasy-forge-diagnostics",
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    module: {
+      id: MODULE_ID,
+      version: game.modules?.get?.(MODULE_ID)?.version || "unknown",
+      branch: "release",
+      capture: "browser console + window errors + unhandled promise rejections + module events"
+    },
+    foundry: {
+      version: game.version || game.release?.version || "unknown",
+      system: {
+        id: game.system?.id || "unknown",
+        version: game.system?.version || "unknown"
+      },
+      world: {
+        id: game.world?.id || "unknown",
+        title: game.world?.title || "unknown"
+      }
+    },
+    user: {
+      id: game.user?.id || "unknown",
+      name: game.user?.name || "unknown",
+      isGM: Boolean(game.user?.isGM),
+      activeGMId: activeGM?.id || null
+    },
+    environment: {
+      userAgent: window.navigator?.userAgent || "unknown",
+      language: window.navigator?.language || "unknown",
+      viewport: {
+        width: window.innerWidth || 0,
+        height: window.innerHeight || 0,
+        devicePixelRatio: window.devicePixelRatio || 1
+      },
+      url: window.location ? window.location.origin + window.location.pathname : "unknown"
+    },
+    forge: {
+      materialId,
+      viewedUserId: app?._viewUserId || null,
+      gmOpenScope: game.settings?.get?.(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm",
+      playerOverlayEnabled: Boolean(app?._showPlayersOverlay),
+      openedCellsInCurrentView: openedCount,
+      privateMapAvailable: Boolean(isCurrentAuthority() && privateGridCache?.seed)
+    },
+    activeModules: modules,
+    entries: diagnosticsBuffer.slice()
+  };
+}
+function downloadDiagnosticsBundle(app = null) {
+  try {
+    const bundle = buildDiagnosticsBundle(app);
+    const payload = JSON.stringify(bundle, null, 2);
+    const blob = new Blob([payload], { type: "application/json;charset=utf-8" });
+    const objectUrl = window.URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    anchor.href = objectUrl;
+    anchor.download = "fantasy-forge-diagnostics-" + stamp + ".json";
+    anchor.style.display = "none";
+    (document.body || document.documentElement).appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 3000);
+    ui.notifications.info("Диагностика скачана: " + bundle.entries.length + " записей.");
+    recordForgeDiagnostic("diagnostics_exported", { entryCount: bundle.entries.length });
+    return true;
+  } catch (error) {
+    console.error("[Fantasy Forge] Diagnostics export failed.", error);
+    ui.notifications.error(error?.message || "Не удалось скачать диагностику.");
+    return false;
+  }
+}
+installDiagnosticsCapture();
+
 function getSquareGridGeometry(width, height) {
   const safeWidth = Math.max(0, Number(width) || 0);
   const safeHeight = Math.max(0, Number(height) || 0);
@@ -1394,6 +1709,15 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static updateSharedState(rawState) {
     const previous = this.sharedState ?? { userId: "", openedByMaterial: {} };
     const next = sanitizePublicState(rawState);
+    // A player's profile can change while the GM is looking at another profile.
+    // Refresh the all-player schematic first, then preserve the selected view.
+    if (isCurrentAuthority()) {
+      for (const app of Object.values(ui.windows ?? {})) {
+        if (app instanceof ForgeGridApp && app._showPlayersOverlay) {
+          app._refreshPlayerProgressOverlay();
+        }
+      }
+    }
     if (isCurrentAuthority() && this.gmViewUserId && next.userId && next.userId !== this.gmViewUserId) {
       return 0;
     }
@@ -1492,7 +1816,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       privateMapAvailable,
       progressUsers,
       progressPlayers,
-      viewedUserId: this._viewUserId
+      viewedUserId: this._viewUserId,
+      gmOpenScope: isCurrentAuthority()
+        ? (game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm")
+        : "gm"
     };
   }
 
@@ -1507,6 +1834,52 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const materialSelect = this.element.querySelector("#forge-material-select");
     const itemSelect = this.element.querySelector("#forge-item-select");
     const viewUserSelect = this.element.querySelector("#forge-gm-view-user");
+    const gmOpenScopeSelect = this.element.querySelector("#forge-gm-open-scope");
+    const playerOverlayButton = this.element.querySelector("#forge-gm-player-overlay-btn");
+    const diagnosticsExportButton = this.element.querySelector("#forge-diagnostics-export-btn");
+    if (diagnosticsExportButton) {
+      diagnosticsExportButton.onclick = () => downloadDiagnosticsBundle(this);
+    }
+
+    if (gmOpenScopeSelect && isCurrentAuthority()) {
+      this._gmProgressScope = game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm";
+      gmOpenScopeSelect.value = this._gmProgressScope;
+      gmOpenScopeSelect.onchange = async () => {
+        const scope = gmOpenScopeSelect.value === "all" ? "all" : "gm";
+        try {
+          await game.settings.set(MODULE_ID, GM_OPEN_SCOPE_KEY, scope);
+          this._gmProgressScope = scope;
+          recordForgeDiagnostic("gm_open_scope_changed", { scope });
+          // Show the active GM's own profile after changing the operation scope.
+          this._viewUserId = game.user.id;
+          this.constructor.gmViewUserId = game.user.id;
+          if (viewUserSelect) viewUserSelect.value = game.user.id;
+          const map = await ensurePrivateGrid();
+          this.constructor.updateSharedState(getStoredPublicState(game.user.id, map));
+          this._draw(canvas);
+          this._updateLabels();
+          ui.notifications.info(scope === "all"
+            ? "Открытия GM теперь применяются ко всем профилям GM и игроков."
+            : "Открытия GM теперь применяются только к профилям GM.");
+        } catch (error) {
+          console.error("[Fantasy Forge] Could not update GM open scope.", error);
+          ui.notifications.error(error?.message || "Не удалось изменить режим открытий GM.");
+          gmOpenScopeSelect.value = this._gmProgressScope;
+        }
+      };
+    }
+
+    if (playerOverlayButton && isCurrentAuthority()) {
+      this._showPlayersOverlay = Boolean(this._showPlayersOverlay);
+      this._updatePlayerOverlayControl();
+      playerOverlayButton.onclick = () => {
+        this._showPlayersOverlay = !this._showPlayersOverlay;
+        recordForgeDiagnostic("player_progress_overlay_toggled", { enabled: this._showPlayersOverlay });
+        this._draw(canvas);
+        this._updatePlayerOverlayControl();
+      };
+    }
+
     if (viewUserSelect && isCurrentAuthority()) {
       viewUserSelect.value = this._viewUserId || game.user.id;
       viewUserSelect.onchange = async () => {
@@ -2069,11 +2442,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const signature = JSON.stringify({
         seed, materialId: targetMaterialId, settings, palette, colorNames: getDraftColorNames()
       });
-      if (signature !== this._generationPreviewSignature) {
-        renderPreview();
-        return ui.notifications.info("Предпросмотр обновлён. Проверь рисунок и нажми генерацию ещё раз.");
-      }
-
+      const previewWasCurrent = signature === this._generationPreviewSignature;
+      // Generation always commits the current controls in one click. Preview
+      // refresh is visual only and must never consume the generation action.
+      recordForgeDiagnostic("grid_generation_started", {
+        materialId: targetMaterialId, resetOpened: Boolean(resetOpenedInput.checked), previewWasCurrent
+      });
       const resetOpened = Boolean(resetOpenedInput.checked);
       try {
         // Grid replacement and progress reset are one serialized transaction.
@@ -2128,12 +2502,17 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._draw(this.element.querySelector("#forge-grid-canvas"));
         updateLibraryList();
         renderPreview();
+        recordForgeDiagnostic("grid_generation_completed", {
+          materialId: targetMaterialId, resetOpened, gridDefinitionChanged: result.gridDefinitionChanged,
+          preservedProgress: !resetOpened, progressRevision: result.map.progressRevision
+        });
         ui.notifications.info(resetOpened
           ? "Новая сетка материала создана. Открытия этого материала сброшены у всех игроков."
           : result.gridDefinitionChanged
-            ? "Новая сетка материала создана. Ранее открытые клетки сохранены, их результаты обновлены."
-            : "Настройки сетки сохранены. Существующие открытия и ручные правки сохранены.");
+            ? "Новая сетка материала заменена. Существующие открытия сохранены и пересчитаны."
+            : "Сетка проверена. Seed, настройки и ручные правки сохранены.");
       } catch (error) {
+        recordForgeDiagnostic("grid_generation_failed", { message: error?.message || String(error) }, "ERROR");
         console.error("[Fantasy Forge] Private grid regeneration failed.", error);
         ui.notifications.error(error?.message || "Не удалось пересоздать скрытую сетку.");
       }
@@ -2325,6 +2704,71 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return Math.round((view.oy + (geometry.originY + index * geometry.cellSize) * view.zoom) * dpr);
   }
 
+  _getVisibleCells() {
+    const activeMap = this._brushStroke?.map || privateGridCache;
+    if (isCurrentAuthority() && this._gmRevealAll && activeMap) {
+      const materialId = this._material || MATERIALS[0].id;
+      if (!this._gmGridCache || this._gmGridCache.map !== activeMap || this._gmGridCache.materialId !== materialId) {
+        this._gmGridCache = { map: activeMap, materialId, cells: buildPrivateGridSnapshot(activeMap, materialId) };
+      }
+      return this._gmGridCache.cells;
+    }
+    return this._opened();
+  }
+
+  _drawPlayerOverlayCell(context, left, top, right, bottom, playerCount) {
+    if (!playerCount || right <= left || bottom <= top) return;
+    const width = right - left, height = bottom - top;
+    context.fillStyle = "rgba(255, 170, 35, .28)";
+    context.fillRect(left, top, width, height);
+    context.strokeStyle = "rgba(255, 188, 70, .98)";
+    context.lineWidth = 1.5;
+    context.strokeRect(left + .5, top + .5, Math.max(0, width - 1), Math.max(0, height - 1));
+    if (width >= 18 && height >= 18) {
+      context.fillStyle = "rgba(20, 17, 12, .9)";
+      context.font = "bold " + Math.max(9, Math.min(12, Math.floor(height * .55))) + "px sans-serif";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(String(playerCount), left + width / 2, top + height / 2);
+    }
+  }
+
+  _updatePlayerOverlayControl() {
+    const button = this.element?.querySelector("#forge-gm-player-overlay-btn");
+    const status = this.element?.querySelector("#forge-gm-player-overlay-count");
+    const count = Object.keys(this._playerProgressOverlayCounts ?? {}).length;
+    if (button) {
+      button.textContent = this._showPlayersOverlay ? "Скрыть открытия игроков" : "Показать открытия игроков";
+      button.setAttribute("aria-pressed", String(Boolean(this._showPlayersOverlay)));
+    }
+    if (status) {
+      status.textContent = this._showPlayersOverlay
+        ? "Схематично отмечено уникальных клеток: " + count
+        : "Открытия игроков: скрыты";
+    }
+  }
+
+  _refreshPlayerProgressOverlay() {
+    if (!isCurrentAuthority() || !this._showPlayersOverlay || !privateGridCache) return;
+    const materialId = this._material || MATERIALS[0].id;
+    const previous = this._playerProgressOverlayCounts ?? {};
+    const next = buildPlayersProgressOverlay(privateGridCache, materialId, getWorldUsers());
+    const changed = [];
+    const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+    for (const key of keys) {
+      if ((previous[key] ?? 0) === (next[key] ?? 0)) continue;
+      const match = /^(\d+),(\d+)$/.exec(key);
+      if (match) changed.push({ x: Number(match[1]), y: Number(match[2]) });
+    }
+    this._playerProgressOverlayCounts = next;
+    const canvas = this.element?.querySelector("#forge-grid-canvas");
+    if (canvas?.isConnected && changed.length) {
+      if (changed.length > 160) this._draw(canvas);
+      else this._drawCells(changed);
+    }
+    this._updatePlayerOverlayControl();
+  }
+
   _drawCells(cells) {
     const canvas = this.element?.querySelector("#forge-grid-canvas");
     if (!canvas?.isConnected || !Array.isArray(cells) || !cells.length) return;
@@ -2335,26 +2779,30 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
     const geometry = this._getGridGeometry(width, height);
+    const visibleCells = this._getVisibleCells();
     const valid = cells.filter(cell =>
       Number.isInteger(cell?.x) && Number.isInteger(cell?.y) &&
       cell.x >= 0 && cell.y >= 0 && cell.x < GRID_SIZE && cell.y < GRID_SIZE
     );
-    // Fill first, then draw boundaries, so adjacent changed cells never hide
-    // their shared grid line. This avoids repainting all discovered cells.
-    for (const cell of valid) {
-      const left = this._gridScreenX(cell.x, geometry, view, dpr);
-      const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(cell.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
-      context.fillStyle = cell.closed ? "#20232a" : safeColor(cell.color);
+    for (const coordinate of valid) {
+      const key = coordinate.x + "," + coordinate.y;
+      const baseCell = visibleCells[key];
+      const left = this._gridScreenX(coordinate.x, geometry, view, dpr);
+      const right = this._gridScreenX(coordinate.x + 1, geometry, view, dpr);
+      const top = this._gridScreenY(coordinate.y, geometry, view, dpr);
+      const bottom = this._gridScreenY(coordinate.y + 1, geometry, view, dpr);
+      context.fillStyle = baseCell ? safeColor(baseCell.color) : "#20232a";
       context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+      if (isCurrentAuthority() && this._showPlayersOverlay) {
+        this._drawPlayerOverlayCell(context, left, top, right, bottom, this._playerProgressOverlayCounts?.[key] ?? 0);
+      }
     }
     context.fillStyle = "rgba(255,255,255,.24)";
-    for (const cell of valid) {
-      const left = this._gridScreenX(cell.x, geometry, view, dpr);
-      const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(cell.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
+    for (const coordinate of valid) {
+      const left = this._gridScreenX(coordinate.x, geometry, view, dpr);
+      const right = this._gridScreenX(coordinate.x + 1, geometry, view, dpr);
+      const top = this._gridScreenY(coordinate.y, geometry, view, dpr);
+      const bottom = this._gridScreenY(coordinate.y + 1, geometry, view, dpr);
       context.fillRect(left, top, 1, Math.max(0, bottom - top));
       context.fillRect(right, top, 1, Math.max(0, bottom - top));
       context.fillRect(left, top, Math.max(0, right - left), 1);
@@ -2365,15 +2813,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   _draw(canvas) {
     if (!canvas?.isConnected) return;
     const context = canvas.getContext("2d");
-    const activeMap = this._brushStroke?.map || privateGridCache;
-    const showPrivate = isCurrentAuthority() && this._gmRevealAll && activeMap;
-    let opened = this._opened();
-    if (showPrivate) {
-      const materialId = this._material || MATERIALS[0].id;
-      if (!this._gmGridCache || this._gmGridCache.map !== activeMap || this._gmGridCache.materialId !== materialId) {
-        this._gmGridCache = { map: activeMap, materialId, cells: buildPrivateGridSnapshot(activeMap, materialId) };
-      }
-      opened = this._gmGridCache.cells;
+    const opened = this._getVisibleCells();
+    if (isCurrentAuthority() && this._showPlayersOverlay && privateGridCache) {
+      this._playerProgressOverlayCounts = buildPlayersProgressOverlay(
+        privateGridCache, this._material || MATERIALS[0].id, getWorldUsers()
+      );
     }
     const width = canvas.clientWidth || 700;
     const height = canvas.clientHeight || 650;
@@ -2402,6 +2846,20 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       context.fillStyle = safeColor(cell.color);
       context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
     }
+    if (isCurrentAuthority() && this._showPlayersOverlay) {
+      for (const [key, count] of Object.entries(this._playerProgressOverlayCounts ?? {})) {
+        if (!count) continue;
+        const match = /^(\d+),(\d+)$/.exec(key);
+        if (!match) continue;
+        const x = Number(match[1]), y = Number(match[2]);
+        const left = this._gridScreenX(x, geometry, view, dpr);
+        const right = this._gridScreenX(x + 1, geometry, view, dpr);
+        const top = this._gridScreenY(y, geometry, view, dpr);
+        const bottom = this._gridScreenY(y + 1, geometry, view, dpr);
+        this._drawPlayerOverlayCell(context, left, top, right, bottom, count);
+      }
+      this._updatePlayerOverlayControl();
+    }
 
     // Crisp grid lines: one physical pixel, drawn after the cell fills.
     context.fillStyle = "rgba(255,255,255,.24)";
@@ -2420,6 +2878,19 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._updateZoomLabel();
   }
 
+  _activateGMProgressView() {
+    if (!isCurrentAuthority()) return;
+    if (this._viewUserId !== game.user.id) {
+      this._viewUserId = game.user.id;
+      this.constructor.gmViewUserId = game.user.id;
+      const select = this.element?.querySelector("#forge-gm-view-user");
+      if (select) select.value = game.user.id;
+      if (privateGridCache) {
+        this.constructor.updateSharedState(getStoredPublicState(game.user.id, privateGridCache));
+      }
+    }
+  }
+
   _bindCanvasPointer(canvas, width, height) {
     canvas.oncontextmenu = async event => {
       if (!isCurrentAuthority() || event.button !== 2) return;
@@ -2427,15 +2898,17 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const cell = this._eventToGridCell(event, canvas, width, height, view);
       if (!cell) return;
       event.preventDefault();
+      this._activateGMProgressView();
       const payload = {
         x: cell.x, y: cell.y,
         material: this._material || MATERIALS[0].id,
         action: "close",
-        userId: this._viewUserId || game.user.id
+        scope: this._gmProgressScope === "all" ? "all" : "gm"
       };
       try {
         const state = await enqueueProgressCellChange(payload, game.user);
         this.constructor.updateSharedState(state);
+        this._draw(canvas);
         this._updateLabels();
       } catch (error) {
         console.error("[Fantasy Forge] GM cell close failed.", error);
@@ -2492,9 +2965,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
             ? (this._gmGridCache?.cells ?? {})
             : this._opened();
           const revealed = cells[cell.x + "," + cell.y];
-          canvas.title = revealed
-            ? (revealed.colorName || "Цвет") + " · " + revealed.color + " · (" + cell.x + ", " + cell.y + ")"
-            : "Скрытая клетка · (" + cell.x + ", " + cell.y + ")";
+          const playerCount = isCurrentAuthority() && this._showPlayersOverlay
+            ? (this._playerProgressOverlayCounts?.[cell.x + "," + cell.y] ?? 0)
+            : 0;
+          canvas.title = (revealed
+            ? (revealed.colorName || "Цвет") + " · " + revealed.color
+            : "Скрытая клетка") +
+            (playerCount ? " · открыто у " + playerCount + " игроков" : "") +
+            " · (" + cell.x + ", " + cell.y + ")";
         }
         return;
       }
@@ -2533,11 +3011,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (view?.pan) { view.pan = false; return; }
       const cell = this._eventToGridCell(event, canvas, width, height, view);
       if (!cell) return;
+      if (isCurrentAuthority()) this._activateGMProgressView();
       const payload = {
         x: cell.x, y: cell.y,
         material: this._material || MATERIALS[0].id
       };
-      if (isCurrentAuthority()) payload.userId = this._viewUserId || game.user.id;
+      if (isCurrentAuthority()) payload.scope = this._gmProgressScope === "all" ? "all" : "gm";
       if (shouldIgnoreRevealClick({
         isActiveGM: isCurrentAuthority(),
         privateGridVisible: this._gmRevealAll,
@@ -2553,12 +3032,18 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           await ensurePrivateGrid();
           const state = await enqueueReveal(payload, game.user);
           this.constructor.updateSharedState(state);
+          const openedCell = state?.openedByMaterial?.[payload.material]?.[cell.x + "," + cell.y];
+          if (openedCell) this._drawCells([openedCell]);
+          else this._draw(canvas);
           this._updateLabels();
         } else {
-          const gm = game.users?.activeGM;
+          const gm = getActiveGM();
           if (!gm?.active) throw new Error("Нет активного GM.");
           const state = await gm.query(QUERY_REVEAL, payload, { timeout: 15000 });
           this.constructor.updateSharedState(state);
+          const openedCell = state?.openedByMaterial?.[payload.material]?.[cell.x + "," + cell.y];
+          if (openedCell) this._drawCells([openedCell]);
+          else this._draw(canvas);
           this._updateLabels();
         }
       } catch (error) {
@@ -2582,10 +3067,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   _beginProgressStroke(x, y) {
     if (!isCurrentAuthority() || !this._progressBrushEnabled || this._gmRevealAll) return;
+    this._activateGMProgressView();
     const materialId = this._material || MATERIALS[0].id;
-    const userId = normalizeUserId(this._viewUserId) || game.user.id;
+    const scope = this._gmProgressScope === "all" ? "all" : "gm";
     this._progressStroke = {
-      userId,
+      scope,
       materialId,
       action: this._progressBrushAction === "close" ? "close" : "open",
       brushSize: Number(this.element.querySelector("#forge-brush-size")?.value || 1),
@@ -2648,11 +3134,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!stroke.indices.size) return;
     try {
       const state = await enqueueProgressOperation(() =>
-        saveUserProgressCells(stroke.userId, stroke.materialId, [...stroke.indices], stroke.action)
+        saveUserProgressCells(stroke.materialId, [...stroke.indices], stroke.action, stroke.scope)
       );
-      if (stroke.userId === (this._viewUserId || game.user.id)) {
-        this.constructor.updateSharedState(state);
-      }
+      this.constructor.updateSharedState(state);
       this._draw(this.element.querySelector("#forge-grid-canvas"));
       this._updateLabels();
     } catch (error) {
@@ -2838,10 +3322,15 @@ window.FantasyForge = {
     normalizePatternLibrary, savePatternToLibrary, applyLibraryPatternToMaterial, deletePatternFromLibrary,
     normalizeColorName, normalizeMaterialColorNames, getMaterialColorName, getMaterialColorNames, setMaterialColorName,
     normalizeUserId, normalizeProgressIndices, normalizeProgressByUser,
-    countUserProgressCells, countAllProgressCells, setUserProgressCells, copyUserProgress,
+    countUserProgressCells, countAllProgressCells, setUserProgressCells, setProgressForUsers,
+    buildPlayersProgressOverlay, copyUserProgress,
     resetUserProgressForMaterial, migrateLegacySharedProgress, buildUserProgressView,
     replaceMaterialGrid, sameMaterialGridDefinition, rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
     buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange
+  },
+  diagnostics: {
+    redactDiagnosticString, serializeDiagnosticValue, buildDiagnosticsBundle,
+    get entryCount() { return diagnosticsBuffer.length; }
   }
 };

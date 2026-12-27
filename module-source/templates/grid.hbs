@@ -3,6 +3,9 @@
     <div class="forge-grid-title">
       <strong>Кузница — исследование материала</strong>
       <span id="forge-opened-count">Раскрыто клеток: {{openedCount}}</span>
+      <button id="forge-diagnostics-export-btn" class="forge-diagnostics-export" type="button" title="Скачать логи Foundry и Fantasy Forge одним JSON-файлом">
+        Скачать диагностику
+      </button>
     </div>
     <div class="forge-grid-selection">
       <label>Материал
@@ -20,7 +23,17 @@
             {{#each progressUsers}}<option value="{{id}}">{{label}}{{#if isGM}} (GM){{/if}}</option>{{/each}}
           </select>
         </label>
-        <span class="forge-editor-help">Изменения открытия и закрытия относятся к выбранному профилю.</span>
+        {{#if privateMapAvailable}}
+          <label>Открытия от GM
+            <select id="forge-gm-open-scope">
+              <option value="gm">Только профили GM</option>
+              <option value="all">GM и все игроки</option>
+            </select>
+          </label>
+          <button id="forge-gm-player-overlay-btn" type="button">Показать открытия игроков</button>
+          <span id="forge-gm-player-overlay-count" class="forge-editor-help">Открытия игроков: скрыты</span>
+        {{/if}}
+        <span class="forge-editor-help">Список профилей задаёт просмотр. Режим выше определяет, чьи профили меняют клик и кисть.</span>
       </div>
     {{/if}}
     {{#if isActiveGM}}
@@ -136,7 +149,7 @@
                 </div>
               </div>
             </div>
-            <p class="forge-editor-help">Кисть цвета меняет скрытый рисунок GM. Кисть прогресса открывает или закрывает клетки у выбранного игрока. Правая кнопка мыши всегда закрывает одну клетку в выбранном профиле. Игроки получают изменения через синхронизацию.</p>
+            <p class="forge-editor-help">Кисть цвета меняет скрытый рисунок GM. Кисть прогресса и одиночный клик используют общий режим «Открытия от GM»: только профили GM либо все профили GM и игроков. Правая кнопка мыши закрывает клетку в том же режиме.</p>
           </details>
 
           <details id="forge-pattern-library" class="forge-pattern-library">
