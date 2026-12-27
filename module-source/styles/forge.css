@@ -1234,6 +1234,16 @@
 }
 .fantasy-forge .forge-custom-tool-actions button { min-width: 0; white-space: normal; }
 
+.fantasy-forge-profile {
+  --ff-bg: #17181f;
+  --ff-panel: #20232c;
+  --ff-panel-raised: #292d38;
+  --ff-border: rgba(191,199,215,.22);
+  --ff-text: #e7e9ef;
+  --ff-muted: #a7adbb;
+  --ff-accent: #d3a66d;
+  --ff-accent-strong: #e4b979;
+}
 .fantasy-forge-profile .window-content { padding: 10px; overflow: auto; }
 .fantasy-forge-profile .ff-profile-root { display: grid; gap: 11px; color: var(--ff-text); }
 .fantasy-forge-profile .ff-profile-header {
