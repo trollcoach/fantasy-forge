@@ -1409,6 +1409,9 @@ async function persistForgeCraftingEvent(userId, event) {
       userId: target.id, eventId: result.event.id, materialId: result.event.materialId,
       itemType: result.event.itemType, outcome: result.event.outcome, toolId: result.event.toolId
     });
+    for (const app of Object.values(ui.windows ?? {})) {
+      if (app instanceof ForgePlayerProfileApp && app.userId === target.id) app.render({ force: true });
+    }
     return getForgeCraftingProfile(result.data, target.id);
   });
 }
@@ -1437,6 +1440,9 @@ async function updateForgeCraftingProfile(userId, changes) {
     data.profiles[id] = next;
     await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
     recordForgeDiagnostic("crafting_profile_updated", { userId: id, mastery: next.mastery, toolId: next.toolId });
+    for (const app of Object.values(ui.windows ?? {})) {
+      if (app instanceof ForgePlayerProfileApp && app.userId === id) app.render({ force: true });
+    }
     return next;
   });
 }
@@ -3467,58 +3473,71 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       renderCustomToolEditor(this._selectedCustomToolId || DEFAULT_FORGE_TOOL.id);
     }
     if (toolCreateButton) toolCreateButton.onclick = async () => {
-      const data = getForgeCraftingData();
-      if (data.tools.length >= MAX_CUSTOM_TOOLS + 1) {
-        ui.notifications.warn("Достигнут лимит пользовательских инструментов.");
-        return;
-      }
-      const id = "tool-" + makeSeed().replace(/[^a-z0-9]/gi, "").slice(0, 20);
-      data.tools.push({
-        id, name: "Новый инструмент", description: "",
-        pattern: [[0,0]], builtin: false, updatedAt: Date.now()
-      });
       try {
-        await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
-        this._selectedCustomToolId = id;
-        renderCustomToolEditor(id);
+        const created = await enqueueCraftingOperation(async () => {
+          const data = getForgeCraftingData();
+          if (data.tools.length >= MAX_CUSTOM_TOOLS + 1) throw new Error("Достигнут лимит пользовательских инструментов.");
+          let id = "";
+          do {
+            id = "tool-" + makeSeed().replace(/[^a-z0-9]/gi, "").slice(0, 20);
+          } while (data.tools.some(tool => tool.id === id));
+          data.tools.push({
+            id, name: "Новый инструмент", description: "",
+            pattern: [[0,0]], builtin: false, updatedAt: Date.now()
+          });
+          await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+          return id;
+        });
+        this._selectedCustomToolId = created;
+        renderCustomToolEditor(created);
         ui.notifications.info("Создан пользовательский инструмент. Настрой форму и сохрани её.");
-        recordForgeDiagnostic("custom_tool_created", { toolId: id });
+        recordForgeDiagnostic("custom_tool_created", { toolId: created });
       } catch (error) {
         ui.notifications.error(error?.message || "Не удалось создать инструмент.");
       }
     };
     if (toolSaveButton) toolSaveButton.onclick = async () => {
       const id = toolSelect?.value;
-      const data = getForgeCraftingData();
-      const tool = data.tools.find(entry => entry.id === id);
-      if (!tool || tool.builtin) return;
       const name = String(toolNameInput?.value || "").trim().slice(0, 64);
       if (!name) return ui.notifications.warn("Укажи название инструмента.");
-      tool.name = name;
-      tool.description = String(toolDescriptionInput?.value || "").trim().slice(0, 160);
-      tool.pattern = normalizeToolPattern(toolPatternDraft);
-      tool.updatedAt = Date.now();
+      const description = String(toolDescriptionInput?.value || "").trim().slice(0, 160);
+      const pattern = normalizeToolPattern(toolPatternDraft);
       try {
-        await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+        await enqueueCraftingOperation(async () => {
+          const data = getForgeCraftingData();
+          const tool = data.tools.find(entry => entry.id === id);
+          if (!tool || tool.builtin) throw new Error("Выбранный инструмент нельзя изменить.");
+          tool.name = name;
+          tool.description = description;
+          tool.pattern = pattern;
+          tool.updatedAt = Date.now();
+          await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+        });
         renderCustomToolEditor(id);
         ui.notifications.info("Форма инструмента сохранена.");
-        recordForgeDiagnostic("custom_tool_saved", { toolId: id, cells: tool.pattern.length });
+        recordForgeDiagnostic("custom_tool_saved", { toolId: id, cells: pattern.length });
       } catch (error) {
         ui.notifications.error(error?.message || "Не удалось сохранить инструмент.");
       }
     };
     if (toolDeleteButton) toolDeleteButton.onclick = async () => {
       const id = toolSelect?.value;
-      const data = getForgeCraftingData();
-      const tool = data.tools.find(entry => entry.id === id);
-      if (!tool || tool.builtin) return;
-      if (!window.confirm("Удалить инструмент «" + tool.name + "»? Профили, использовавшие его, перейдут на стандартный молот.")) return;
-      data.tools = data.tools.filter(entry => entry.id !== id);
-      for (const profile of Object.values(data.profiles)) {
-        if (profile.toolId === id) profile.toolId = DEFAULT_FORGE_TOOL.id;
-      }
+      const existing = getForgeCraftingData().tools.find(entry => entry.id === id);
+      if (!existing || existing.builtin) return;
+      if (!window.confirm("Удалить инструмент «" + existing.name + "»? Профили, использовавшие его, перейдут на стандартный молот.")) return;
       try {
-        await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+        await enqueueCraftingOperation(async () => {
+          const data = getForgeCraftingData();
+          const tool = data.tools.find(entry => entry.id === id);
+          if (!tool || tool.builtin) return false;
+          data.tools = data.tools.filter(entry => entry.id !== id);
+          for (const profile of Object.values(data.profiles)) {
+            if (profile.toolId === id) profile.toolId = DEFAULT_FORGE_TOOL.id;
+          }
+          await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+          return true;
+        });
+        this._selectedCustomToolId = DEFAULT_FORGE_TOOL.id;
         renderCustomToolEditor(DEFAULT_FORGE_TOOL.id);
         ui.notifications.info("Инструмент удалён.");
         recordForgeDiagnostic("custom_tool_deleted", { toolId: id });
@@ -4724,7 +4743,11 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
       failures: stats.failures,
       successRate: stats.totalCrafts ? Math.round(stats.successes / stats.totalCrafts * 100) : 0,
       totalDurationMs: stats.totalDurationMs,
-      lastCraftAt: stats.lastCraftAt,
+      totalDurationLabel: (stats.totalDurationMs / 1000).toFixed(1) + " с",
+      averageDurationLabel: stats.totalCrafts
+        ? (stats.totalDurationMs / stats.totalCrafts / 1000).toFixed(1) + " с"
+        : "—",
+      lastCraftAt: stats.lastCraftAt ? new Date(stats.lastCraftAt).toLocaleString() : "Пока нет ковок",
       materials,
       itemStats,
       qualityStats,
