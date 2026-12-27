@@ -2149,6 +2149,24 @@ function buildForgeRuntimeDiagnostics(app = null) {
       publicRefreshQueued,
       publicRefreshNeedsRetry
     },
+    renderMetrics: (() => {
+      const metrics = activeApp?._renderMetrics;
+      const samples = Array.isArray(metrics?.samples) ? [...metrics.samples].sort((a, b) => a - b) : [];
+      const frames = Array.isArray(metrics?.cameraFrameIntervals) ? metrics.cameraFrameIntervals : [];
+      const frameAverage = frames.length ? frames.reduce((sum, value) => sum + value, 0) / frames.length : 0;
+      const renderAverage = samples.length ? samples.reduce((sum, value) => sum + value, 0) / samples.length : 0;
+      return {
+        fullDraws: metrics?.fullDraws || 0,
+        partialDraws: metrics?.partialDraws || 0,
+        slowDraws: metrics?.slowDraws || 0,
+        lastFullDrawMs: metrics?.lastFullDrawMs || 0,
+        maxFullDrawMs: Number((metrics?.maxFullDrawMs || 0).toFixed(2)),
+        averageFullDrawMs: Number(renderAverage.toFixed(2)),
+        cameraSampleCount: frames.length,
+        averageCameraFrameMs: Number(frameAverage.toFixed(2)),
+        estimatedCameraFps: frameAverage ? Number((1000 / frameAverage).toFixed(1)) : null
+      };
+    })(),
     uiModes: {
       activeTab: activeApp?.tabGroups?.workspace || "grid",
       colorBrushEnabled: Boolean(activeApp?._edit),
@@ -2663,6 +2681,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     if (playerOverlayButton && isCurrentAuthority()) {
       this._showPlayersOverlay = Boolean(this._showPlayersOverlay);
+      if (this._showPlayersOverlay) this._refreshPlayerProgressOverlay();
       this._updatePlayerOverlayControl();
       playerOverlayButton.onclick = () => {
         this._showPlayersOverlay = !this._showPlayersOverlay;
@@ -3960,6 +3979,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const stroke = this._generationPreviewStroke;
     const draft = this._generationDraftState;
     if (!stroke || !draft) return;
+    const changedNow = new Map();
     const paintAt = (cx, cy) => {
       const start = -Math.floor((stroke.brushSize - 1) / 2);
       for (let dy = 0; dy < stroke.brushSize; dy++) {
@@ -3968,7 +3988,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           if (px < 0 || py < 0 || px >= GRID_SIZE || py >= GRID_SIZE) continue;
           const key = px + "," + py;
           draft.overrides[key] = stroke.colorIndex;
-          stroke.changed.set(key, { x: px, y: py });
+          const cell = { x: px, y: py };
+          stroke.changed.set(key, cell);
+          changedNow.set(key, cell);
         }
       }
     };
@@ -3984,7 +4006,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     }
     stroke.last = { x, y };
-    this._drawGenerationPreviewCells([...stroke.changed.values()]);
+    this._drawGenerationPreviewCells([...changedNow.values()]);
   }
 
   _finishGenerationPreviewStroke() {
@@ -4123,6 +4145,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     this._playerProgressOverlayCounts = next;
     this._playerProgressOverlayDetails = details;
+    this._playerProgressOverlayMap = privateGridCache;
+    this._playerProgressOverlayMaterial = materialId;
     const canvas = this.element?.querySelector("#forge-grid-canvas");
     if (canvas?.isConnected && changed.length) {
       if (changed.length > 160) this._draw(canvas);
