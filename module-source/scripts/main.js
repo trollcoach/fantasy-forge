@@ -1402,6 +1402,10 @@ Hooks.once("init", () => {
     name: "Публичные раскрытые клетки", scope: "world", config: false,
     type: Object, default: { schemaVersion: 3, revision: 0 }
   });
+  game.settings.register(MODULE_ID, GM_OPEN_SCOPE_KEY, {
+    name: "Область открытий GM", scope: "world", config: false,
+    type: String, default: "gm"
+  });
   game.settings.register(MODULE_ID, SEED_KEY, {
     name: "Секретный seed (GM)", scope: "client", config: false, type: String, default: ""
   });
@@ -1582,7 +1586,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       privateMapAvailable,
       progressUsers,
       progressPlayers,
-      viewedUserId: this._viewUserId
+      viewedUserId: this._viewUserId,
+      gmOpenScope: isCurrentAuthority()
+        ? (game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm")
+        : "gm"
     };
   }
 
@@ -1597,6 +1604,50 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const materialSelect = this.element.querySelector("#forge-material-select");
     const itemSelect = this.element.querySelector("#forge-item-select");
     const viewUserSelect = this.element.querySelector("#forge-gm-view-user");
+    const gmOpenScopeSelect = this.element.querySelector("#forge-gm-open-scope");
+    const playerOverlayButton = this.element.querySelector("#forge-gm-player-overlay-btn");
+    const diagnosticsExportButton = this.element.querySelector("#forge-diagnostics-export-btn");
+    if (diagnosticsExportButton) {
+      diagnosticsExportButton.onclick = () => downloadDiagnosticsBundle(this);
+    }
+
+    if (gmOpenScopeSelect && isCurrentAuthority()) {
+      this._gmProgressScope = game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm";
+      gmOpenScopeSelect.value = this._gmProgressScope;
+      gmOpenScopeSelect.onchange = async () => {
+        const scope = gmOpenScopeSelect.value === "all" ? "all" : "gm";
+        try {
+          await game.settings.set(MODULE_ID, GM_OPEN_SCOPE_KEY, scope);
+          this._gmProgressScope = scope;
+          // Show the active GM's own profile after changing the operation scope.
+          this._viewUserId = game.user.id;
+          this.constructor.gmViewUserId = game.user.id;
+          if (viewUserSelect) viewUserSelect.value = game.user.id;
+          const map = await ensurePrivateGrid();
+          this.constructor.updateSharedState(getStoredPublicState(game.user.id, map));
+          this._draw(canvas);
+          this._updateLabels();
+          ui.notifications.info(scope === "all"
+            ? "Открытия GM теперь применяются ко всем профилям GM и игроков."
+            : "Открытия GM теперь применяются только к профилям GM.");
+        } catch (error) {
+          console.error("[Fantasy Forge] Could not update GM open scope.", error);
+          ui.notifications.error(error?.message || "Не удалось изменить режим открытий GM.");
+          gmOpenScopeSelect.value = this._gmProgressScope;
+        }
+      };
+    }
+
+    if (playerOverlayButton && isCurrentAuthority()) {
+      this._showPlayersOverlay = Boolean(this._showPlayersOverlay);
+      this._updatePlayerOverlayControl();
+      playerOverlayButton.onclick = () => {
+        this._showPlayersOverlay = !this._showPlayersOverlay;
+        this._draw(canvas);
+        this._updatePlayerOverlayControl();
+      };
+    }
+
     if (viewUserSelect && isCurrentAuthority()) {
       viewUserSelect.value = this._viewUserId || game.user.id;
       viewUserSelect.onchange = async () => {
