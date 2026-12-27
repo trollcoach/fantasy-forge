@@ -1445,7 +1445,6 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const detailScaleInput = editor.querySelector("#forge-detail-scale");
     const stretchInput = editor.querySelector("#forge-stretch");
     const colorCountInput = editor.querySelector("#forge-color-count");
-    const colorLabelInput = editor.querySelector("#forge-color-label");
     const paletteContainer = editor.querySelector("#forge-palette-swatches");
     const previewCanvas = editor.querySelector("#forge-generation-preview-canvas");
     const previewStatus = editor.querySelector("#forge-preview-status");
@@ -1481,6 +1480,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
 
     let paletteDraft = [];
+    let paletteNameDraft = [];
     let palettePage = 0;
     let brushPaletteCache = [];
     let selectedBrushColorIndex = Number.isInteger(this._brushColorIndex) ? this._brushColorIndex : 0;
@@ -1519,6 +1519,40 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       editor.querySelector("#forge-detail-scale-value").textContent = settings.detailScale + " клеток";
       editor.querySelector("#forge-stretch-value").textContent = settings.stretch.toFixed(1) + "×";
     };
+    const getDraftColorName = index =>
+      normalizeColorName(paletteNameDraft[index], index);
+    const getDraftColorNames = () => {
+      const names = {};
+      for (let index = 0; index < paletteNameDraft.length; index++) {
+        const name = getDraftColorName(index);
+        if (name !== "Цвет " + (index + 1)) names[String(index)] = name;
+      }
+      return names;
+    };
+    const persistColorName = async (index, rawName) => {
+      const name = normalizeColorName(rawName, index);
+      paletteNameDraft[index] = name;
+      try {
+        const current = await ensurePrivateGrid();
+        const previousUsed = usedColorIndicesCache.map === current && usedColorIndicesCache.materialId === materialId()
+          ? usedColorIndicesCache.indices : null;
+        const nextMap = setMaterialColorName(current, materialId(), index, name);
+        await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
+        privateGridCache = nextMap;
+        if (previousUsed) {
+          usedColorIndicesCache = { map: nextMap, materialId: materialId(), indices: previousUsed };
+        } else {
+          usedColorIndicesCache = { map: null, materialId: null, indices: [] };
+        }
+        updateBrushColorPreview();
+        const view = getStoredPublicState(this._viewUserId || game.user.id, nextMap);
+        this.constructor.updateSharedState(view);
+        broadcastGridChanged();
+      } catch (error) {
+        console.error("[Fantasy Forge] Could not save individual colour name.", error);
+        ui.notifications.warn("Не удалось сохранить название этого цвета.");
+      }
+    };
     const renderPalettePage = () => {
       const settings = readSettings();
       const bounds = getPalettePageBounds(settings.colorCount, palettePage);
@@ -1526,42 +1560,70 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       paletteContainer.replaceChildren();
 
       for (let index = bounds.start; index < bounds.end; index++) {
-        const label = document.createElement("label");
-        label.className = "forge-palette-color";
-        const text = document.createElement("span");
-        text.textContent = normalizeColorLabel(colorLabelInput.value) + " " + (index + 1);
-        const input = document.createElement("input");
-        input.type = "color";
-        input.dataset.forgePaletteIndex = String(index);
-        input.value = paletteDraft[index];
-        input.title = normalizeColorLabel(colorLabelInput.value) + " · индекс " + index;
-        input.addEventListener("input", () => {
-          paletteDraft[index] = input.value;
+        const row = document.createElement("div");
+        row.className = "forge-palette-color";
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.className = "forge-palette-color-name";
+        nameInput.maxLength = 48;
+        nameInput.dataset.forgePaletteNameIndex = String(index);
+        nameInput.value = getDraftColorName(index);
+        nameInput.title = "Индивидуальное название цвета " + (index + 1);
+        nameInput.addEventListener("input", () => {
+          paletteNameDraft[index] = normalizeColorName(nameInput.value, index);
+          updateBrushColorPreview();
+        });
+        nameInput.addEventListener("change", () => {
+          const normalized = normalizeColorName(nameInput.value, index);
+          nameInput.value = normalized;
+          paletteNameDraft[index] = normalized;
+          persistColorName(index, normalized);
+        });
+
+        const colorInput = document.createElement("input");
+        colorInput.type = "color";
+        colorInput.dataset.forgePaletteIndex = String(index);
+        colorInput.value = paletteDraft[index];
+        colorInput.title = getDraftColorName(index) + " · индекс " + index;
+        colorInput.addEventListener("input", () => {
+          paletteDraft[index] = colorInput.value;
           schedulePreview();
         });
-        input.addEventListener("change", () => {
-          paletteDraft[index] = input.value;
+        colorInput.addEventListener("change", () => {
+          paletteDraft[index] = colorInput.value;
           schedulePreview();
         });
-        label.append(text, input);
-        paletteContainer.append(label);
+        row.append(nameInput, colorInput);
+        paletteContainer.append(row);
       }
 
       palettePageInput.value = String(bounds.page + 1);
       palettePageInput.max = String(bounds.pageCount);
       palettePageTotal.textContent = "из " + bounds.pageCount;
       palettePageRange.textContent = bounds.count
-        ? normalizeColorLabel(colorLabelInput.value) + ": " + (bounds.start + 1) + "–" + bounds.end + " из " + bounds.count
+        ? "Цвета " + (bounds.start + 1) + "–" + bounds.end + " из " + bounds.count
         : "Палитра пуста";
       palettePagePrev.disabled = bounds.page <= 0;
       palettePageNext.disabled = bounds.page >= bounds.pageCount - 1;
     };
 
-    const renderPaletteInputs = (sourcePalette = paletteDraft, requestedCount = readSettings().colorCount) => {
+    const renderPaletteInputs = (
+      sourcePalette = paletteDraft,
+      requestedCount = readSettings().colorCount,
+      sourceNames = null
+    ) => {
       const count = Math.round(clampNumber(requestedCount, 4, 2, MAX_COLOR_COUNT, 1));
       const nextPalette = normalizeMaterialPalette(materialId(), sourcePalette, count);
+      const sparseNames = normalizeMaterialColorNames(
+        materialId(),
+        sourceNames ?? privateGridCache?.colorNamesByMaterial?.[materialId()],
+        count
+      );
       const oldPage = palettePage;
       paletteDraft = nextPalette;
+      paletteNameDraft = Array.from({ length: count }, (_, index) =>
+        sparseNames[String(index)] || normalizeColorName("", index)
+      );
       const pages = Math.max(1, Math.ceil(count / PALETTE_PAGE_SIZE));
       palettePage = Math.min(oldPage, pages - 1);
       renderPalettePage();
@@ -1575,8 +1637,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       selectedBrushColorIndex = Math.round(clampNumber(selectedBrushColorIndex, 0, 0, Math.max(0, palette.length - 1), 1));
       this._brushColorIndex = selectedBrushColorIndex;
       const color = palette[selectedBrushColorIndex] || palette[0] || "#7f858c";
-      brushColorIndexInput.textContent = normalizeColorLabel(colorLabelInput.value) + " " +
-        (selectedBrushColorIndex + 1) + " · " + color;
+      brushColorIndexInput.textContent = getDraftColorName(selectedBrushColorIndex) + " · " + color;
       brushColorIndexInput.title = "Выбран индекс " + selectedBrushColorIndex + " · " + color +
         ". Нажми, чтобы выбрать другой цвет, уже присутствующий на сетке.";
       brushColorIndexInput.style.setProperty("--forge-selected-color", color);
@@ -1599,7 +1660,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         swatch.className = "forge-brush-color-option-swatch";
         swatch.style.backgroundColor = palette[index] || "#7f858c";
         const name = document.createElement("span");
-        name.textContent = normalizeColorLabel(colorLabelInput.value) + " " + (index + 1);
+        name.textContent = getDraftColorName(index);
         const hex = document.createElement("code");
         hex.textContent = palette[index] || "#7f858c";
         option.append(swatch, name, hex);
@@ -1632,7 +1693,6 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const seed = useSavedMap ? getMaterialSeed(map, target) : map.seed;
       const settings = useSavedMap ? getMaterialGeneration(map, target) : map.generation;
       seedInput.value = seed || "";
-      colorLabelInput.value = getMaterialColorLabel(map, target);
       profileInput.value = settings.profile;
       patchScaleInput.value = settings.patchScale;
       roughnessInput.value = settings.edgeRoughness;
@@ -1641,7 +1701,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       stretchInput.value = settings.stretch;
       colorCountInput.value = settings.colorCount;
       const palette = useSavedMap ? getMaterialPalette(map, target) : map.palette;
-      renderPaletteInputs(palette, settings.colorCount);
+      renderPaletteInputs(palette, settings.colorCount, map.colorNamesByMaterial?.[target]);
       updateValueLabels(settings);
       updateBrushPalette();
     };
@@ -1675,7 +1735,6 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const loadPatternIntoPreview = pattern => {
       if (!pattern) return;
       seedInput.value = pattern.seed;
-      colorLabelInput.value = normalizeColorLabel(pattern.colorLabel);
       profileInput.value = pattern.generation.profile;
       patchScaleInput.value = pattern.generation.patchScale;
       roughnessInput.value = pattern.generation.edgeRoughness;
@@ -1683,7 +1742,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       detailScaleInput.value = pattern.generation.detailScale;
       stretchInput.value = pattern.generation.stretch;
       colorCountInput.value = pattern.generation.colorCount;
-      renderPaletteInputs(pattern.palette, pattern.generation.colorCount);
+      renderPaletteInputs(pattern.palette, pattern.generation.colorCount, pattern.colorNames);
       renderPreview();
     };
 
@@ -1700,8 +1759,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const palette = readPalette();
       try {
         renderPatternPreview(previewCanvas, seed, targetMaterialId, settings, palette);
+        const colorNames = getDraftColorNames();
         this._generationPreviewSignature = JSON.stringify({
-          seed, materialId: targetMaterialId, settings, palette
+          seed, materialId: targetMaterialId, settings, palette, colorNames
         });
         updateValueLabels(settings);
         if (previewStatus) {
@@ -1765,30 +1825,6 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       brushColorPage = Math.min(totalPages - 1, brushColorPage + 1);
       renderBrushColorPicker();
     };
-    colorLabelInput.addEventListener("change", async () => {
-      const label = normalizeColorLabel(colorLabelInput.value);
-      colorLabelInput.value = label;
-      try {
-        const current = await ensurePrivateGrid();
-        const nextMap = foundry.utils.deepClone(current);
-        nextMap.colorLabelByMaterial = {
-          ...(nextMap.colorLabelByMaterial ?? {}),
-          [materialId()]: label
-        };
-        const normalized = normalizePrivateMap(nextMap, getMaterialSeed(current, materialId()));
-        await game.settings.set(MODULE_ID, MAP_KEY, normalized);
-        privateGridCache = normalized;
-        this._gmGridCache = null;
-        usedColorIndicesCache = { map: null, materialId: null, indices: [] };
-        renderPalettePage();
-        updateBrushPalette();
-        if (this._gmRevealAll) this._draw(this.element.querySelector("#forge-grid-canvas"));
-      } catch (error) {
-        console.error("[Fantasy Forge] Could not save colour label.", error);
-        ui.notifications.warn("Не удалось сохранить название цвета.");
-      }
-    });
-
     colorCountInput.addEventListener("input", () => {
       const rawCount = Number(colorCountInput.value);
       // Do not shrink the palette while the user is midway through typing a
@@ -1871,7 +1907,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       try {
         const oldMap = await ensurePrivateGrid();
         const replacement = replaceMaterialGrid(oldMap, targetMaterialId, {
-          seed, generation: settings, palette, colorLabel: normalizeColorLabel(colorLabelInput.value)
+          seed, generation: settings, palette, colorNames: getDraftColorNames()
         });
         const nextMap = replacement.map;
         const gridDefinitionChanged = replacement.changed;
@@ -1943,7 +1979,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         seed: pattern.seed,
         materialId: targetMaterialId,
         settings: pattern.generation,
-        palette: normalizeMaterialPalette(targetMaterialId, pattern.palette, pattern.generation.colorCount)
+        palette: normalizeMaterialPalette(targetMaterialId, pattern.palette, pattern.generation.colorCount),
+        colorNames: normalizeMaterialColorNames(targetMaterialId, pattern.colorNames, pattern.generation.colorCount)
       });
       if (this._generationPreviewSignature !== expectedSignature) {
         loadPatternIntoPreview(pattern);
