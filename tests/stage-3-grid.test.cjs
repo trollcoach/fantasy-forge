@@ -1324,7 +1324,7 @@ test("visible version badge is populated from the installed module manifest vers
   assert.match(template, /id="forge-module-version"[^>]*>v\{\{moduleVersion\}\}<\/span>/);
   assert.match(source, /moduleVersion: game\.modules\?\.get\?\.\(MODULE_ID\)\?\.version/);
   assert.match(source, /moduleVersion:/);
-  assert.equal(manifest.version, "0.2.19");
+  assert.equal(manifest.version, "0.2.20");
 });
 
 
