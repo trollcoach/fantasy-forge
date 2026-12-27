@@ -1995,6 +1995,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
+        this._progressBrushEnabled = false;
+        this._progressStroke = null;
+        if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
         privateGridErrorNotified = false;
         updateBrushPalette();
         showGridButton.textContent = "Показать всю сетку GM";
@@ -2297,7 +2300,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   _bindCanvasPointer(canvas, width, height) {
     canvas.oncontextmenu = async event => {
-      if (!isCurrentAuthority()) return;
+      if (!isCurrentAuthority() || event.button !== 2) return;
       const view = this.constructor.viewState.get(this);
       const cell = this._eventToGridCell(event, canvas, width, height, view);
       if (!cell) return;
@@ -2598,24 +2601,29 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._brushStroke = null;
     if (!stroke.changed.size) return;
     try {
-      const latest = await ensurePrivateGrid();
-      const latestDefinition = JSON.stringify({
-        seed: getMaterialSeed(latest, stroke.materialId),
-        generation: getMaterialGeneration(latest, stroke.materialId),
-        palette: getMaterialPalette(latest, stroke.materialId)
-      });
-      if (latestDefinition !== stroke.definitionSignature) {
-        throw new Error("Сетка изменилась во время рисования. Повтори мазок на актуальной сетке.");
-      }
-      const nextMap = normalizePrivateMap({
-        ...latest,
-        overridesByMaterial: {
-          ...latest.overridesByMaterial,
-          [stroke.materialId]: stroke.map.overridesByMaterial?.[stroke.materialId] ?? {}
+      const nextMap = await enqueueProgressOperation(async () => {
+        const latest = await ensurePrivateGrid();
+        const latestDefinition = JSON.stringify({
+          seed: getMaterialSeed(latest, stroke.materialId),
+          generation: getMaterialGeneration(latest, stroke.materialId),
+          palette: getMaterialPalette(latest, stroke.materialId)
+        });
+        if (latestDefinition !== stroke.definitionSignature) {
+          throw new Error("Сетка изменилась во время рисования. Повтори мазок на актуальной сетке.");
         }
-      }, getMaterialSeed(latest, stroke.materialId));
-      await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
-      privateGridCache = nextMap;
+        // Merge only this material's brush overrides into the latest private map.
+        // Player progress and individual colour names must never be overwritten.
+        const merged = normalizePrivateMap({
+          ...latest,
+          overridesByMaterial: {
+            ...latest.overridesByMaterial,
+            [stroke.materialId]: stroke.map.overridesByMaterial?.[stroke.materialId] ?? {}
+          }
+        }, getMaterialSeed(latest, stroke.materialId));
+        await game.settings.set(MODULE_ID, MAP_KEY, merged);
+        privateGridCache = merged;
+        return merged;
+      });
       this._gmGridCache = null;
       this._refreshBrushPalette?.();
       this.constructor.updateSharedState(getStoredPublicState(this._viewUserId || game.user.id, nextMap));
@@ -2685,8 +2693,11 @@ window.FantasyForge = {
     generateCell, normalizeCell, normalizePrivateMap, sanitizePublicState,
     getCellFromPrivateMap, buildPrivateGridSnapshot, applyBrushStamp,
     normalizePatternLibrary, savePatternToLibrary, applyLibraryPatternToMaterial, deletePatternFromLibrary,
-    normalizeColorLabel, getMaterialColorLabel, replaceMaterialGrid, sameMaterialGridDefinition,
-    rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
+    normalizeColorName, normalizeMaterialColorNames, getMaterialColorName, getMaterialColorNames, setMaterialColorName,
+    normalizeUserId, normalizeProgressIndices, normalizeProgressByUser,
+    countUserProgressCells, countAllProgressCells, setUserProgressCells, copyUserProgress,
+    resetUserProgressForMaterial, migrateLegacySharedProgress, buildUserProgressView,
+    replaceMaterialGrid, sameMaterialGridDefinition, rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
     buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange
   }
