@@ -1264,6 +1264,19 @@ function normalizeForgeStats(rawStats) {
     return result;
   };
   const qualityKeys = ["ordinary", "good", "excellent", "masterwork", "legendary"];
+  const normalizeDynamicCounts = source => {
+    const result = {};
+    if (!isPlainObject(source)) return result;
+    for (const [key, value] of Object.entries(source).slice(0, MAX_CUSTOM_TOOLS + 1)) {
+      if (!/^[a-z0-9_-]{1,64}$/i.test(key)) continue;
+      const normalized = count(value);
+      if (normalized) result[key] = normalized;
+    }
+    return result;
+  };
+  const totalCrafts = count(raw.totalCrafts);
+  const successes = Math.min(totalCrafts, count(raw.successes));
+  const failures = Math.min(totalCrafts - successes, count(raw.failures));
   const recent = Array.isArray(raw.recentEvents) ? raw.recentEvents.slice(-MAX_CRAFTING_HISTORY).map(event => ({
     id: String(event?.id ?? "").slice(0, 80),
     at: String(event?.at ?? "").slice(0, 40),
@@ -1272,15 +1285,17 @@ function normalizeForgeStats(rawStats) {
     outcome: event?.outcome === "success" ? "success" : "failure",
     quality: qualityKeys.includes(event?.quality) ? event.quality : "",
     toolId: String(event?.toolId ?? "").slice(0, 64),
+    toolName: String(event?.toolName ?? "").replace(/\s+/g, " ").trim().slice(0, 64),
     durationMs: count(event?.durationMs)
   })) : [];
   return {
-    totalCrafts: count(raw.totalCrafts),
-    successes: count(raw.successes),
-    failures: count(raw.failures),
+    totalCrafts,
+    successes,
+    failures,
     byMaterial: normalizeCounts(raw.byMaterial, MATERIALS.map(item => item.id)),
     byItem: normalizeCounts(raw.byItem, ITEMS.map(item => item.id)),
     byQuality: normalizeCounts(raw.byQuality, qualityKeys),
+    byTool: normalizeDynamicCounts(raw.byTool),
     totalDurationMs: count(raw.totalDurationMs),
     lastCraftAt: typeof raw.lastCraftAt === "string" ? raw.lastCraftAt.slice(0, 40) : "",
     recentEvents: recent
@@ -1356,11 +1371,15 @@ function buildForgeCraftingEvent(rawData, userId, rawEvent, now = new Date().toI
   const quality = qualityKeys.includes(rawEvent.quality) ? rawEvent.quality : "";
   const durationMs = Math.max(0, Math.min(86_400_000, Math.floor(Number(rawEvent.durationMs) || 0)));
   const tools = data.tools;
-  const toolId = tools.some(tool => tool.id === rawEvent.toolId) ? rawEvent.toolId : profile.toolId;
+  const tool = tools.find(entry => entry.id === rawEvent.toolId) ||
+    tools.find(entry => entry.id === profile.toolId) || tools[0];
+  const toolId = tool?.id || DEFAULT_FORGE_TOOL.id;
   const event = {
     id: String(rawEvent.id ?? "craft-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8)).slice(0, 80),
     at: String(now).slice(0, 40),
-    materialId, itemType, outcome, quality, toolId, durationMs
+    materialId, itemType, outcome, quality, toolId,
+    toolName: tool?.name || DEFAULT_FORGE_TOOL.name,
+    durationMs
   };
   if (stats.recentEvents.some(previous => previous.id === event.id)) {
     return { data, event, duplicate: true };
@@ -1371,6 +1390,7 @@ function buildForgeCraftingEvent(rawData, userId, rawEvent, now = new Date().toI
   stats.byMaterial[materialId] = (stats.byMaterial[materialId] || 0) + 1;
   stats.byItem[itemType] = (stats.byItem[itemType] || 0) + 1;
   if (quality) stats.byQuality[quality] = (stats.byQuality[quality] || 0) + 1;
+  stats.byTool[toolId] = (stats.byTool[toolId] || 0) + 1;
   stats.totalDurationMs += durationMs;
   stats.lastCraftAt = event.at;
   stats.recentEvents.push(event);
@@ -4729,6 +4749,9 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const tools = data.tools.map(entry => ({
       id: entry.id, name: entry.name, selected: entry.id === profile.toolId
     }));
+    const toolStats = data.tools.map(entry => ({
+      id: entry.id, name: entry.name, count: stats.byTool[entry.id] || 0
+    })).filter(entry => entry.count > 0);
     return {
       ...base,
       userId: user.id,
@@ -4752,6 +4775,7 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
       materials,
       itemStats,
       qualityStats,
+      toolStats,
       recentEvents: [...stats.recentEvents].reverse().map(event => ({
         ...event,
         isSuccess: event.outcome === "success",
@@ -4759,6 +4783,7 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
         itemLabel: ITEMS.find(item => item.id === event.itemType)?.label || event.itemType,
         outcomeLabel: event.outcome === "success" ? "Успех" : "Неудача",
         qualityLabel: qualityLabels[event.quality] || "—",
+        toolLabel: event.toolName || data.tools.find(tool => tool.id === event.toolId)?.name || event.toolId,
         dateLabel: event.at ? new Date(event.at).toLocaleString() : "—",
         durationLabel: event.durationMs ? (event.durationMs / 1000).toFixed(1) + " с" : "—"
       }))
