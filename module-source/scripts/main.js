@@ -1044,7 +1044,7 @@ function shouldIgnoreRevealClick({
   if (Array.isArray(indices)) {
     const normalized = normalizeProgressIndices(indices);
     return normalized.length > 0 && normalized.every(index =>
-      Boolean(opened[Math.floor(index / GRID_SIZE) + "," + (index % GRID_SIZE)])
+      Boolean(opened[(index % GRID_SIZE) + "," + Math.floor(index / GRID_SIZE)])
     );
   }
   return isCellAlreadyOpened(publicState, materialId, x, y);
