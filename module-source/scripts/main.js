@@ -5121,7 +5121,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     canvas.onwheel = event => {
       event.preventDefault();
-      const rect = canvas.getBoundingClientRect();
+      // The canvas itself is compositor-transformed during camera motion.
+      // Zoom anchors must therefore be measured against the stationary viewport,
+      // not the already-scaled canvas bounding rectangle.
+      const rect = canvas.parentElement?.getBoundingClientRect?.() || canvas.getBoundingClientRect();
       this._zoom(canvas, event.deltaY < 0 ? 1.15 : 0.87, event.clientX - rect.left, event.clientY - rect.top);
     };
   }
