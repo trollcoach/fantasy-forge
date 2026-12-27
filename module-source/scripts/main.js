@@ -1504,6 +1504,8 @@ function bindGridSocket() {
 
 const DIAGNOSTICS_MAX_ENTRIES = 2000;
 const DIAGNOSTICS_MAX_ENTRY_CHARS = 10000;
+const DIAGNOSTICS_REMOTE_MAX_ENTRIES = 600;
+let diagnosticsExportInProgress = false;
 const diagnosticsBuffer = [];
 let diagnosticsCaptureInstalled = false;
 
@@ -1629,7 +1631,7 @@ function getCollectionValues(collection) {
   }
   try { return Array.from(collection); } catch (_) { return []; }
 }
-function buildDiagnosticsBundle(app = null) {
+function buildDiagnosticsBundle(app = null, options = {}) {
   const activeGM = getActiveGM();
   const modules = getCollectionValues(game.modules)
     .filter(module => module?.active)
@@ -1688,31 +1690,127 @@ function buildDiagnosticsBundle(app = null) {
       privateMapAvailable: Boolean(isCurrentAuthority() && privateGridCache?.seed)
     },
     activeModules: modules,
-    entries: diagnosticsBuffer.slice()
+    entries: diagnosticsBuffer.slice(-Math.round(clampNumber(
+      options.maxEntries, DIAGNOSTICS_MAX_ENTRIES, 1, DIAGNOSTICS_MAX_ENTRIES, 1
+    )))
   };
 }
-function downloadDiagnosticsBundle(app = null) {
+async function collectWorldDiagnosticsBundle(app = null) {
+  const users = getWorldUsers().filter(user => user && !user.isBanned);
+  const localId = game.user?.id;
+  const localBundle = buildDiagnosticsBundle(app, { maxEntries: DIAGNOSTICS_REMOTE_MAX_ENTRIES });
+  const targets = users.filter(user => user.active && user.id !== localId);
+  const responses = await Promise.all(targets.map(async user => {
+    try {
+      if (typeof user.query !== "function") throw new Error("User#query недоступен.");
+      const remote = await user.query(
+        QUERY_DIAGNOSTICS,
+        { requestedAt: new Date().toISOString() },
+        { timeout: 6000 }
+      );
+      if (!remote || remote.format !== "fantasy-forge-diagnostics" || remote.user?.id !== user.id) {
+        throw new Error("Клиент вернул некорректный диагностический пакет.");
+      }
+      return { userId: user.id, userName: user.name || user.id, status: "collected", bundle: remote };
+    } catch (error) {
+      return {
+        userId: user.id, userName: user.name || user.id, status: "unavailable",
+        reason: redactDiagnosticString(error?.message || String(error))
+      };
+    }
+  }));
+  const offline = users.filter(user => !user.active && user.id !== localId).map(user => ({
+    userId: user.id,
+    userName: user.name || user.id,
+    status: "offline",
+    reason: "Клиент не подключён к миру."
+  }));
+  const clients = [
+    { userId: localBundle.user.id, userName: localBundle.user.name, status: "collected", bundle: localBundle },
+    ...responses,
+    ...offline
+  ];
+  return {
+    format: "fantasy-forge-world-diagnostics",
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    requestedBy: {
+      userId: game.user?.id || "unknown",
+      userName: game.user?.name || "unknown",
+      isGM: Boolean(game.user?.isGM)
+    },
+    foundry: {
+      version: game.version || game.release?.version || "unknown",
+      systemId: game.system?.id || "unknown",
+      systemVersion: game.system?.version || "unknown",
+      worldId: game.world?.id || "unknown"
+    },
+    summary: {
+      totalWorldUsers: users.length,
+      collectedClients: clients.filter(client => client.status === "collected").length,
+      unavailableClients: clients.filter(client => client.status === "unavailable").length,
+      offlineClients: clients.filter(client => client.status === "offline").length,
+      totalEntries: clients.reduce((sum, client) => sum + (client.bundle?.entries?.length ?? 0), 0)
+    },
+    clients
+  };
+}
+function saveDiagnosticsPayload(payload, filename) {
+  // Foundry's supported helper handles the download consistently across browsers.
+  if (typeof foundry?.utils?.saveDataToFile === "function") {
+    foundry.utils.saveDataToFile(payload, "application/json", filename);
+    return "foundry";
+  }
+  // Fallback for environments where the Foundry download helper is unavailable.
+  const blob = new Blob([payload], { type: "application/json;charset=utf-8" });
+  const urlApi = window.URL || window.webkitURL;
+  if (!urlApi?.createObjectURL) throw new Error("Браузер не поддерживает скачивание диагностического файла.");
+  const objectUrl = urlApi.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  anchor.style.display = "none";
+  (document.body || document.documentElement).appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => urlApi.revokeObjectURL(objectUrl), 10000);
+  return "blob";
+}
+async function downloadDiagnosticsBundle(app = null) {
+  if (diagnosticsExportInProgress) {
+    ui.notifications.warn("Сбор диагностических логов уже выполняется.");
+    return false;
+  }
+  diagnosticsExportInProgress = true;
   try {
-    const bundle = buildDiagnosticsBundle(app);
+    const bundle = game.user?.isGM
+      ? await collectWorldDiagnosticsBundle(app)
+      : buildDiagnosticsBundle(app);
     const payload = JSON.stringify(bundle, null, 2);
-    const blob = new Blob([payload], { type: "application/json;charset=utf-8" });
-    const objectUrl = window.URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    anchor.href = objectUrl;
-    anchor.download = "fantasy-forge-diagnostics-" + stamp + ".json";
-    anchor.style.display = "none";
-    (document.body || document.documentElement).appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 3000);
-    ui.notifications.info("Диагностика скачана: " + bundle.entries.length + " записей.");
-    recordForgeDiagnostic("diagnostics_exported", { entryCount: bundle.entries.length });
+    const isWorldBundle = bundle.format === "fantasy-forge-world-diagnostics";
+    const filename = (isWorldBundle ? "fantasy-forge-world-diagnostics-" : "fantasy-forge-diagnostics-") +
+      stamp + ".json";
+    const downloadMethod = saveDiagnosticsPayload(payload, filename);
+    const entryCount = isWorldBundle
+      ? bundle.summary.totalEntries
+      : bundle.entries.length;
+    const clientCount = isWorldBundle ? bundle.summary.collectedClients : 1;
+    ui.notifications.info(
+      isWorldBundle
+        ? "Диагностика скачана: " + clientCount + " клиентов, " + entryCount + " записей."
+        : "Диагностика скачана: " + entryCount + " записей."
+    );
+    recordForgeDiagnostic("diagnostics_exported", {
+      entryCount, clientCount, worldBundle: isWorldBundle, downloadMethod
+    });
     return true;
   } catch (error) {
     console.error("[Fantasy Forge] Diagnostics export failed.", error);
     ui.notifications.error(error?.message || "Не удалось скачать диагностику.");
     return false;
+  } finally {
+    diagnosticsExportInProgress = false;
   }
 }
 installDiagnosticsCapture();
