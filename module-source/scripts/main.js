@@ -11,7 +11,19 @@ const GRID_SIZE = 100;
 const GRID_CELLS = GRID_SIZE * GRID_SIZE;
 const PRIVATE_SCHEMA_VERSION = 5;
 const PATTERN_LIBRARY_KEY = "gmPatternLibrary";
+const CRAFTING_DATA_KEY = "craftingProfilesAndTools";
+const QUERY_CRAFT_EVENT = `${MODULE_ID}.recordCraftingEvent`;
 const MAX_COLOR_COUNT = GRID_CELLS;
+const MAX_CRAFTING_HISTORY = 30;
+const MAX_CUSTOM_TOOLS = 100;
+const TOOL_PATTERN_RADIUS = 4;
+const DEFAULT_FORGE_TOOL = {
+  id: "standard-hammer",
+  name: "Стандартный молот",
+  description: "Базовый одиночный удар",
+  builtin: true,
+  pattern: [[0,0]]
+};
 const PALETTE_PAGE_SIZE = 64;
 const DEFAULT_COLOR_LABEL = "Цвет";
 const MAX_PATTERN_LIBRARY_STORAGE_BYTES = 4 * 1024 * 1024;
@@ -35,6 +47,7 @@ const ITEMS = [
 ];
 
 let revealQueue = Promise.resolve();
+let craftingQueue = Promise.resolve();
 let privateGridCache = null;
 let privateGridPromise = null;
 const progressCellCache = new Map();
@@ -1023,10 +1036,17 @@ function isCellAlreadyOpened(state, materialId, x, y) {
 
 function shouldIgnoreRevealClick({
   isActiveGM, privateGridVisible, brushMode, publicState,
-  materialId, x, y
+  materialId, x, y, indices = null
 }) {
   // A full private grid is already revealed to its GM. Only the brush may edit it.
   if (isActiveGM && (privateGridVisible || brushMode)) return true;
+  const opened = publicState?.openedByMaterial?.[materialId] ?? {};
+  if (Array.isArray(indices)) {
+    const normalized = normalizeProgressIndices(indices);
+    return normalized.length > 0 && normalized.every(index =>
+      Boolean(opened[(index % GRID_SIZE) + "," + Math.floor(index / GRID_SIZE)])
+    );
+  }
   return isCellAlreadyOpened(publicState, materialId, x, y);
 }
 
@@ -1192,6 +1212,293 @@ function getProgressScopeUserIds(scope) {
     ? users
     : users.filter(user => user.isGM);
   return [...new Set(selected.map(user => normalizeUserId(user.id)).filter(Boolean))];
+}
+
+function normalizeToolPattern(rawPattern) {
+  const points = [];
+  const seen = new Set();
+  const input = Array.isArray(rawPattern) ? rawPattern : DEFAULT_FORGE_TOOL.pattern;
+  for (const raw of input) {
+    let x, y;
+    if (Array.isArray(raw)) [x, y] = raw;
+    else if (isPlainObject(raw)) { x = raw.x; y = raw.y; }
+    else continue;
+    x = Number(x); y = Number(y);
+    if (!Number.isInteger(x) || !Number.isInteger(y) ||
+        Math.abs(x) > TOOL_PATTERN_RADIUS || Math.abs(y) > TOOL_PATTERN_RADIUS) continue;
+    const key = x + "," + y;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    points.push([x, y]);
+    if (points.length >= (TOOL_PATTERN_RADIUS * 2 + 1) ** 2) break;
+  }
+  if (!seen.has("0,0")) points.unshift([0, 0]);
+  return points.slice(0, (TOOL_PATTERN_RADIUS * 2 + 1) ** 2);
+}
+
+function normalizeForgeTools(rawTools) {
+  const input = Array.isArray(rawTools) ? rawTools : [];
+  const tools = [ { ...DEFAULT_FORGE_TOOL, pattern: normalizeToolPattern(DEFAULT_FORGE_TOOL.pattern) } ];
+  const ids = new Set([DEFAULT_FORGE_TOOL.id]);
+  for (const raw of input) {
+    if (!isPlainObject(raw) || tools.length >= MAX_CUSTOM_TOOLS + 1) continue;
+    const id = String(raw.id ?? "").trim().slice(0, 64);
+    const name = String(raw.name ?? "").replace(/\s+/g, " ").trim().slice(0, 64);
+    if (!id || id === DEFAULT_FORGE_TOOL.id || ids.has(id) || !name) continue;
+    ids.add(id);
+    tools.push({
+      id, name,
+      description: String(raw.description ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
+      builtin: false,
+      pattern: normalizeToolPattern(raw.pattern),
+      updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0
+    });
+  }
+  return tools;
+}
+
+function normalizeForgeStats(rawStats) {
+  const raw = isPlainObject(rawStats) ? rawStats : {};
+  const count = value => Math.max(0, Math.min(1_000_000_000,
+    Math.floor(Number.isFinite(Number(value)) ? Number(value) : 0)));
+  const normalizeCounts = (source, allowedKeys) => {
+    const result = {};
+    if (!isPlainObject(source)) return result;
+    for (const key of allowedKeys) {
+      const value = count(source[key]);
+      if (value) result[key] = value;
+    }
+    return result;
+  };
+  const qualityKeys = ["ordinary", "good", "excellent", "masterwork", "legendary"];
+  const normalizeDynamicCounts = source => {
+    const result = {};
+    if (!isPlainObject(source)) return result;
+    for (const [key, value] of Object.entries(source).slice(0, MAX_CUSTOM_TOOLS + 1)) {
+      if (!/^[a-z0-9_-]{1,64}$/i.test(key)) continue;
+      const normalized = count(value);
+      if (normalized) result[key] = normalized;
+    }
+    return result;
+  };
+  const totalCrafts = count(raw.totalCrafts);
+  const successes = Math.min(totalCrafts, count(raw.successes));
+  const failures = Math.min(totalCrafts - successes, count(raw.failures));
+  const recent = Array.isArray(raw.recentEvents) ? raw.recentEvents.slice(-MAX_CRAFTING_HISTORY).map(event => ({
+    id: String(event?.id ?? "").slice(0, 80),
+    at: String(event?.at ?? "").slice(0, 40),
+    materialId: getMaterial(event?.materialId)?.id || "",
+    itemType: isValidItemType(event?.itemType) ? event.itemType : "",
+    outcome: event?.outcome === "success" ? "success" : "failure",
+    quality: qualityKeys.includes(event?.quality) ? event.quality : "",
+    toolId: String(event?.toolId ?? "").slice(0, 64),
+    toolName: String(event?.toolName ?? "").replace(/\s+/g, " ").trim().slice(0, 64),
+    durationMs: count(event?.durationMs)
+  })) : [];
+  return {
+    totalCrafts,
+    successes,
+    failures,
+    byMaterial: normalizeCounts(raw.byMaterial, MATERIALS.map(item => item.id)),
+    byItem: normalizeCounts(raw.byItem, ITEMS.map(item => item.id)),
+    byQuality: normalizeCounts(raw.byQuality, qualityKeys),
+    byTool: normalizeDynamicCounts(raw.byTool),
+    totalDurationMs: count(raw.totalDurationMs),
+    lastCraftAt: typeof raw.lastCraftAt === "string" ? raw.lastCraftAt.slice(0, 40) : "",
+    recentEvents: recent
+  };
+}
+
+function normalizeForgeCraftingData(rawData) {
+  const raw = isPlainObject(rawData) ? rawData : {};
+  const profiles = {};
+  if (isPlainObject(raw.profiles)) {
+    for (const [rawId, rawProfile] of Object.entries(raw.profiles)) {
+      const userId = normalizeUserId(rawId);
+      if (!userId || !isPlainObject(rawProfile)) continue;
+      profiles[userId] = {
+        mastery: Math.round(clampNumber(rawProfile.mastery, 1, 1, 10, 1)),
+        toolId: String(rawProfile.toolId ?? DEFAULT_FORGE_TOOL.id).slice(0, 64),
+        stats: normalizeForgeStats(rawProfile.stats)
+      };
+    }
+  }
+  const tools = normalizeForgeTools(raw.tools);
+  const toolIds = new Set(tools.map(tool => tool.id));
+  for (const profile of Object.values(profiles)) {
+    if (!toolIds.has(profile.toolId)) profile.toolId = DEFAULT_FORGE_TOOL.id;
+  }
+  return { schemaVersion: 1, tools, profiles };
+}
+
+function getForgeCraftingProfile(rawData, userId) {
+  const data = normalizeForgeCraftingData(rawData);
+  const id = normalizeUserId(userId);
+  if (!id) return { mastery: 1, toolId: DEFAULT_FORGE_TOOL.id, stats: normalizeForgeStats(null) };
+  return data.profiles[id] ?? {
+    mastery: 1, toolId: DEFAULT_FORGE_TOOL.id, stats: normalizeForgeStats(null)
+  };
+}
+
+function scaleForgeToolPattern(rawPattern, mastery = 1) {
+  const points = normalizeToolPattern(rawPattern);
+  const level = Math.round(clampNumber(mastery, 1, 1, 10, 1));
+  const scale = 1 + (level - 1) * 0.22;
+  const output = new Set();
+  const masterySpread = Math.floor((level - 1) / 4);
+  for (const [x, y] of points) {
+    const cx = Math.round(x * scale), cy = Math.round(y * scale);
+    // Skill expands the footprint around every active mask cell while preserving
+    // the selected tool's geometry and symmetry.
+    for (let dy = -masterySpread; dy <= masterySpread; dy++) {
+      for (let dx = -masterySpread; dx <= masterySpread; dx++) output.add((cx + dx) + "," + (cy + dy));
+    }
+  }
+  output.add("0,0");
+  return [...output].map(key => key.split(",").map(Number))
+    .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+}
+
+function buildPlayerRevealIndices(rawCraftingData, userId, centerX, centerY) {
+  if (!Number.isInteger(centerX) || !Number.isInteger(centerY) ||
+      centerX < 0 || centerY < 0 || centerX >= GRID_SIZE || centerY >= GRID_SIZE) {
+    throw new Error("Координаты воздействия инструмента находятся вне сетки.");
+  }
+  const data = normalizeForgeCraftingData(rawCraftingData);
+  const profile = getForgeCraftingProfile(data, userId);
+  const tool = data.tools.find(entry => entry.id === profile.toolId) || data.tools[0];
+  const footprint = scaleForgeToolPattern(tool.pattern, profile.mastery);
+  const indices = new Set();
+  for (const [dx, dy] of footprint) {
+    const x = centerX + dx, y = centerY + dy;
+    if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) continue;
+    indices.add(y * GRID_SIZE + x);
+  }
+  indices.add(centerY * GRID_SIZE + centerX);
+  return {
+    indices: [...indices].sort((a, b) => a - b),
+    toolId: tool.id,
+    toolName: tool.name,
+    mastery: profile.mastery,
+    footprintSize: footprint.length
+  };
+}
+
+function buildForgeCraftingEvent(rawData, userId, rawEvent, now = new Date().toISOString()) {
+  const id = normalizeUserId(userId);
+  if (!id || !isPlainObject(rawEvent)) throw new Error("Некорректный профиль или событие ковки.");
+  const data = normalizeForgeCraftingData(rawData);
+  const profile = data.profiles[id] ?? {
+    mastery: 1, toolId: DEFAULT_FORGE_TOOL.id, stats: normalizeForgeStats(null)
+  };
+  const stats = normalizeForgeStats(profile.stats);
+  const materialId = getMaterial(rawEvent.materialId)?.id || "";
+  const itemType = isValidItemType(rawEvent.itemType) ? rawEvent.itemType : "";
+  if (!materialId || !itemType) throw new Error("Для статистики ковки нужны корректные материал и изделие.");
+  if (!["success", "failure"].includes(rawEvent.outcome)) {
+    throw new Error("Результат ковки должен быть success или failure.");
+  }
+  const outcome = rawEvent.outcome;
+  const qualityKeys = ["ordinary", "good", "excellent", "masterwork", "legendary"];
+  const quality = qualityKeys.includes(rawEvent.quality) ? rawEvent.quality : "";
+  const durationMs = Math.max(0, Math.min(86_400_000, Math.floor(Number(rawEvent.durationMs) || 0)));
+  const tools = data.tools;
+  const tool = tools.find(entry => entry.id === rawEvent.toolId) ||
+    tools.find(entry => entry.id === profile.toolId) || tools[0];
+  const toolId = tool?.id || DEFAULT_FORGE_TOOL.id;
+  const event = {
+    id: String(rawEvent.id ?? "craft-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8)).slice(0, 80),
+    at: String(now).slice(0, 40),
+    materialId, itemType, outcome, quality, toolId,
+    toolName: tool?.name || DEFAULT_FORGE_TOOL.name,
+    durationMs
+  };
+  if (stats.recentEvents.some(previous => previous.id === event.id)) {
+    return { data, event, duplicate: true };
+  }
+  stats.totalCrafts += 1;
+  if (outcome === "success") stats.successes += 1;
+  else stats.failures += 1;
+  stats.byMaterial[materialId] = (stats.byMaterial[materialId] || 0) + 1;
+  stats.byItem[itemType] = (stats.byItem[itemType] || 0) + 1;
+  if (quality) stats.byQuality[quality] = (stats.byQuality[quality] || 0) + 1;
+  stats.byTool[toolId] = (stats.byTool[toolId] || 0) + 1;
+  stats.totalDurationMs += durationMs;
+  stats.lastCraftAt = event.at;
+  stats.recentEvents.push(event);
+  stats.recentEvents = stats.recentEvents.slice(-MAX_CRAFTING_HISTORY);
+  data.profiles[id] = { ...profile, stats };
+  return { data: normalizeForgeCraftingData(data), event, duplicate: false };
+}
+
+function getForgeCraftingData() {
+  try { return normalizeForgeCraftingData(game.settings.get(MODULE_ID, CRAFTING_DATA_KEY)); }
+  catch (_) { return normalizeForgeCraftingData(null); }
+}
+
+function enqueueCraftingOperation(operation) {
+  const task = craftingQueue.then(operation);
+  craftingQueue = task.catch(error => {
+    console.warn("[Fantasy Forge] Crafting operation rejected.", error);
+  });
+  return task;
+}
+
+async function persistForgeCraftingEvent(userId, event) {
+  assertCurrentAuthority();
+  return enqueueCraftingOperation(async () => {
+    assertCurrentAuthority();
+    const target = game.users?.get(normalizeUserId(userId));
+    if (!target || target.isBanned) throw new Error("Профиль кузнеца недоступен.");
+    const result = buildForgeCraftingEvent(getForgeCraftingData(), target.id, event);
+    if (result.duplicate) {
+      recordForgeDiagnostic("crafting_event_duplicate_ignored", {
+        userId: target.id, eventId: result.event.id
+      }, "WARN");
+      return getForgeCraftingProfile(result.data, target.id);
+    }
+    await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, result.data);
+    recordForgeDiagnostic("crafting_event_recorded", {
+      userId: target.id, eventId: result.event.id, materialId: result.event.materialId,
+      itemType: result.event.itemType, outcome: result.event.outcome, toolId: result.event.toolId
+    });
+    for (const app of Object.values(ui.windows ?? {})) {
+      if (app instanceof ForgePlayerProfileApp && app.userId === target.id) app.render({ force: true });
+    }
+    return getForgeCraftingProfile(result.data, target.id);
+  });
+}
+
+async function recordForgeCraftingEvent(event) {
+  const payload = isPlainObject(event) ? { ...event } : {};
+  if (isCurrentAuthority()) return persistForgeCraftingEvent(game.user.id, payload);
+  const gm = getActiveGM();
+  if (!gm?.active || typeof gm.query !== "function") throw new Error("Нет активного GM для сохранения статистики ковки.");
+  return gm.query(QUERY_CRAFT_EVENT, payload, { timeout: 15000 });
+}
+
+async function updateForgeCraftingProfile(userId, changes) {
+  assertCurrentAuthority();
+  return enqueueCraftingOperation(async () => {
+    assertCurrentAuthority();
+    const id = normalizeUserId(userId);
+    const user = game.users?.get(id);
+    if (!user || user.isBanned || !isPlainObject(changes)) throw new Error("Невозможно изменить профиль кузнеца.");
+    const data = getForgeCraftingData();
+    const previous = getForgeCraftingProfile(data, id);
+    const next = {
+      ...previous,
+      mastery: Math.round(clampNumber(changes.mastery, previous.mastery, 1, 10, 1)),
+      toolId: data.tools.some(tool => tool.id === changes.toolId) ? changes.toolId : previous.toolId
+    };
+    data.profiles[id] = next;
+    await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+    recordForgeDiagnostic("crafting_profile_updated", { userId: id, mastery: next.mastery, toolId: next.toolId });
+    for (const app of Object.values(ui.windows ?? {})) {
+      if (app instanceof ForgePlayerProfileApp && app.userId === id) app.render({ force: true });
+    }
+    return next;
+  });
 }
 function getStoredPublicState(userId = game.user?.id, privateMap = privateGridCache) {
   return buildUserProgressView(privateMap, userId);
@@ -1370,6 +1677,10 @@ async function updateUserProgressNow(payload, requester) {
 
   const privateMap = await ensurePrivateGrid();
   const index = y * GRID_SIZE + x;
+  const playerFootprint = user.isGM
+    ? { indices: [index], toolId: "", toolName: "", mastery: 1, footprintSize: 1 }
+    : buildPlayerRevealIndices(getForgeCraftingData(), user.id, x, y);
+  const requestedIndices = playerFootprint.indices;
   const configuredScope = game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "selected";
   const scope = user.isGM
     ? (payload.scope === "all" || payload.scope === "selected" ? payload.scope : configuredScope)
@@ -1386,11 +1697,14 @@ async function updateUserProgressNow(payload, requester) {
     : [selectedTargetId];
   if (!targetUserIds.length) throw new Error("Не найдены профили для выбранного режима открытия.");
 
-  const result = setProgressForUsers(privateMap, targetUserIds, materialId, [index], action);
   const viewUserId = selectedTargetId;
+  const previousCellCount = countUserProgressCells(privateMap, viewUserId, materialId);
+  const result = setProgressForUsers(privateMap, targetUserIds, materialId, requestedIndices, action);
   if (!result.changed) return buildUserProgressView(privateMap, viewUserId);
 
   await persistPrivateMap(result.map);
+  const updatedCellCount = countUserProgressCells(privateGridCache, viewUserId, materialId);
+  const addedCells = Math.max(0, updatedCellCount - previousCellCount);
   const view = buildUserProgressView(privateGridCache, viewUserId);
   if (user.isGM) ForgeGridApp.gmViewUserId = viewUserId;
   ForgeGridApp.updateSharedState(view);
@@ -1399,12 +1713,14 @@ async function updateUserProgressNow(payload, requester) {
   console.debug(
     "[Fantasy Forge] Cell " + action + ": " + materialId + " (" + x + ", " + y +
     "); requester=" + user.id + "; target=" + viewUserId +
-    "; scope=" + scope + "; targets=" + targetUserIds.length +
-    "; revision=" + privateGridCache.progressRevision
+    "; scope=" + scope + "; cells=" + requestedIndices.length +
+    "; targets=" + targetUserIds.length + "; revision=" + privateGridCache.progressRevision
   );
   recordForgeDiagnostic("progress_cell_changed", {
     requesterId: user.id, targetUserId: viewUserId, scope, materialId, action,
-    x, y, targetProfiles: targetUserIds.length
+    x, y, requestedCellCount: requestedIndices.length, addedCells,
+    toolId: playerFootprint.toolId, mastery: playerFootprint.mastery,
+    targetProfiles: targetUserIds.length
   });
   return view;
 }
@@ -1481,7 +1797,8 @@ async function copyUserProgressAndSave(sourceUserId, targetUserId, materialId = 
 }
 
 function registerQueries() {
-  if (CONFIG.queries[QUERY_STATE] || CONFIG.queries[QUERY_REVEAL] || CONFIG.queries[QUERY_DIAGNOSTICS]) {
+  if (CONFIG.queries[QUERY_STATE] || CONFIG.queries[QUERY_REVEAL] ||
+      CONFIG.queries[QUERY_DIAGNOSTICS] || CONFIG.queries[QUERY_CRAFT_EVENT]) {
     console.error("[Fantasy Forge] Query name already registered; refusing to overwrite.");
     return;
   }
@@ -1500,6 +1817,11 @@ function registerQueries() {
     const requester = assertValidRequester(resolveQuerySender(queryOptions, querySender));
     if (!requester.isGM) throw new Error("Диагностические логи клиентов доступны только GM.");
     return buildDiagnosticsBundle(null, { maxEntries: DIAGNOSTICS_REMOTE_MAX_ENTRIES });
+  };
+  CONFIG.queries[QUERY_CRAFT_EVENT] = async (payload, queryOptions, querySender) => {
+    assertCurrentAuthority();
+    const requester = assertValidRequester(resolveQuerySender(queryOptions, querySender));
+    return persistForgeCraftingEvent(requester.id, payload);
   };
 }
 
@@ -1526,6 +1848,10 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, PATTERN_LIBRARY_KEY, {
     name: "Библиотека паттернов GM", scope: "client", config: false,
     type: Array, default: []
+  });
+  game.settings.register(MODULE_ID, CRAFTING_DATA_KEY, {
+    name: "Профили кузнецов и инструменты", scope: "world", config: false,
+    type: Object, default: { schemaVersion: 1, tools: [], profiles: {} }
   });
   game.settings.register(MODULE_ID, MAP_KEY, {
     name: "Приватная карта GM", scope: "client", config: false, type: Object,
@@ -1578,9 +1904,9 @@ function bindGridSocket() {
 }
 
 
-const DIAGNOSTICS_MAX_ENTRIES = 2000;
+const DIAGNOSTICS_MAX_ENTRIES = 4000;
 const DIAGNOSTICS_MAX_ENTRY_CHARS = 10000;
-const DIAGNOSTICS_REMOTE_MAX_ENTRIES = 600;
+const DIAGNOSTICS_REMOTE_MAX_ENTRIES = 1200;
 let diagnosticsExportInProgress = false;
 const diagnosticsBuffer = [];
 let diagnosticsCaptureInstalled = false;
@@ -1711,7 +2037,7 @@ function getCollectionValues(collection) {
   }
   try { return Array.from(collection); } catch (_) { return []; }
 }
-function getDiagnosticEntriesForExport(maxEntries = DIAGNOSTICS_MAX_ENTRIES, maxTotalChars = 900000) {
+function getDiagnosticEntriesForExport(maxEntries = DIAGNOSTICS_MAX_ENTRIES, maxTotalChars = 1500000) {
   const count = Math.round(clampNumber(maxEntries, DIAGNOSTICS_MAX_ENTRIES, 1, DIAGNOSTICS_MAX_ENTRIES, 1));
   const selected = diagnosticsBuffer.slice(-count);
   const output = [];
@@ -1799,6 +2125,27 @@ function buildForgeRuntimeDiagnostics(app = null) {
       publicRefreshQueued,
       publicRefreshNeedsRetry
     },
+    uiModes: {
+      activeTab: activeApp?.tabGroups?.workspace || "grid",
+      colorBrushEnabled: Boolean(activeApp?._edit),
+      progressBrushEnabled: Boolean(activeApp?._progressBrushEnabled),
+      progressBrushAction: activeApp?._progressBrushAction === "close" ? "close" : "open",
+      privateGridVisible: Boolean(activeApp?._gmRevealAll),
+      generationPreviewVisible: Boolean(activeApp?._generationPreviewVisible),
+      selectedCustomToolId: activeApp?._selectedCustomToolId || null,
+      progressScope: activeApp?._gmProgressScope || "selected"
+    },
+    crafting: (() => {
+      const data = normalizeForgeCraftingData(game.settings?.get?.(MODULE_ID, CRAFTING_DATA_KEY));
+      const profiles = Object.values(data.profiles);
+      const stats = profiles.reduce((sum, profile) => sum + profile.stats.totalCrafts, 0);
+      return {
+        toolCount: data.tools.length,
+        customToolCount: data.tools.filter(tool => !tool.builtin).length,
+        profileCount: profiles.length,
+        recordedCrafts: stats
+      };
+    })(),
     browser: {
       online: typeof window.navigator?.onLine === "boolean" ? window.navigator.onLine : null,
       visibilityState: typeof document !== "undefined" ? (document.visibilityState || "unknown") : "unknown"
@@ -1820,13 +2167,13 @@ function buildDiagnosticsBundle(app = null, options = {}) {
   const openedCount = runtime.openedCellsInCurrentView;
   return {
     format: "fantasy-forge-diagnostics",
-    schemaVersion: 3,
+    schemaVersion: 4,
     exportedAt: new Date().toISOString(),
     module: {
       id: MODULE_ID,
       version: game.modules?.get?.(MODULE_ID)?.version || "unknown",
       branch: "release",
-      capture: "browser console + global/resource errors + promise rejections + CSP + UI/material/sync/reveal action timeline"
+      capture: "browser console + global/resource errors + promise rejections + CSP + brush gestures + generation preview + custom tools + player crafting profiles + sync timeline"
     },
     foundry: {
       version: game.version || game.release?.version || "unknown",
@@ -1863,11 +2210,14 @@ function buildDiagnosticsBundle(app = null, options = {}) {
       openedCellsInCurrentView: openedCount,
       privateMapAvailable: Boolean(isCurrentAuthority() && privateGridCache?.seed)
     },
+    crafting: runtime.crafting,
+    uiModes: runtime.uiModes,
     runtime,
     activeModules: modules,
+    entryCountAvailable: diagnosticsBuffer.length,
     entries: getDiagnosticEntriesForExport(
       options.maxEntries ?? DIAGNOSTICS_MAX_ENTRIES,
-      options.maxTotalChars ?? 900000
+      options.maxTotalChars ?? 1500000
     )
   };
 }
@@ -1908,7 +2258,7 @@ async function collectWorldDiagnosticsBundle(app = null) {
   ];
   return {
     format: "fantasy-forge-world-diagnostics",
-    schemaVersion: 3,
+    schemaVersion: 4,
     exportedAt: new Date().toISOString(),
     requestedBy: {
       userId: game.user?.id || "unknown",
@@ -2181,6 +2531,22 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         percent: Math.min(100, Math.round(count / GRID_CELLS * 10000) / 100)
       };
     });
+    const craftingData = getForgeCraftingData();
+    const craftingUsers = progressUsers.filter(user => !user.isGM).map(user => {
+      const profile = getForgeCraftingProfile(craftingData, user.id);
+      const assignedTool = craftingData.tools.find(tool => tool.id === profile.toolId) || craftingData.tools[0];
+      return {
+        ...user,
+        initial: String(user.label || "?").slice(0, 1).toUpperCase(),
+        mastery: profile.mastery,
+        toolId: profile.toolId,
+        toolName: assignedTool?.name || DEFAULT_FORGE_TOOL.name,
+        totalCrafts: profile.stats.totalCrafts,
+        successes: profile.stats.successes,
+        failures: profile.stats.failures,
+        openedCells: countUserProgressCells(privateMapAvailable ? privateGridCache : null, user.id)
+      };
+    });
     return {
       ...baseContext,
       materials: MATERIALS, itemTypes: ITEMS,
@@ -2193,6 +2559,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       privateMapAvailable,
       progressUsers,
       progressPlayers,
+      craftingUsers,
+      craftingTools: craftingData.tools,
       viewedUserId: this._viewUserId,
       gmOpenScope: isCurrentAuthority()
         ? (game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "selected")
@@ -2291,6 +2659,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._edit = false;
         this._progressBrushEnabled = false;
         this._progressStroke = null;
+        this._syncBrushModeButtons();
         const map = await ensurePrivateGrid();
         this.constructor.updateSharedState(getStoredPublicState(selected, map));
         this._draw(canvas);
@@ -2311,6 +2680,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
           return;
         }
         this._material = nextMaterialId;
+        this._syncMaterialAccent(nextMaterialId);
         // The copy selector lives inside the GM editor, so resolve it from this
         // application's DOM instead of referencing another method's local.
         const copyMaterialSelect = this.element.querySelector("#forge-progress-copy-material");
@@ -2345,6 +2715,18 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     this._bindEditor();
+    for (const profileButton of this.element.querySelectorAll?.("[data-ff-open-profile]") ?? []) {
+      profileButton.onclick = () => {
+        const userId = normalizeUserId(profileButton.dataset.ffOpenProfile);
+        if (!userId || !isCurrentAuthority()) return;
+        const existing = Object.values(ui.windows ?? {}).find(app =>
+          app instanceof ForgePlayerProfileApp && app.userId === userId
+        );
+        (existing || new ForgePlayerProfileApp(userId)).render({ force: true });
+        recordForgeDiagnostic("player_profile_opened", { userId });
+      };
+    }
+    this._syncMaterialAccent(materialSelect?.value || this._material || MATERIALS[0].id);
     this._draw(canvas);
     this._nav(canvas);
     this._bindCanvasPointer(canvas);
@@ -2373,7 +2755,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const stretchInput = editor.querySelector("#forge-stretch");
     const colorCountInput = editor.querySelector("#forge-color-count");
     const paletteContainer = editor.querySelector("#forge-palette-swatches");
-    const previewCanvas = editor.querySelector("#forge-generation-preview-canvas");
+    const previewCanvas = this.element.querySelector("#forge-generation-preview-canvas");
     const previewStatus = editor.querySelector("#forge-preview-status");
     const previewButton = editor.querySelector("#forge-preview-refresh");
     const showGridButton = editor.querySelector("#forge-open-grid-btn");
@@ -2403,6 +2785,68 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const libraryApplyButton = editor.querySelector("#forge-pattern-apply");
     const libraryDeleteButton = editor.querySelector("#forge-pattern-delete");
     const libraryStatus = editor.querySelector("#forge-pattern-library-status");
+    const toolSelect = editor.querySelector("#forge-custom-tool-select");
+    const toolNameInput = editor.querySelector("#forge-custom-tool-name");
+    const toolDescriptionInput = editor.querySelector("#forge-custom-tool-description");
+    const toolPatternGrid = editor.querySelector("#forge-custom-tool-pattern");
+    const toolCreateButton = editor.querySelector("#forge-custom-tool-create");
+    const toolSaveButton = editor.querySelector("#forge-custom-tool-save");
+    const toolDeleteButton = editor.querySelector("#forge-custom-tool-delete");
+    let toolPatternDraft = [];
+
+    const renderCustomToolEditor = (selectedId, preserveDraft = false) => {
+      if (!toolSelect || !toolPatternGrid) return;
+      const data = getForgeCraftingData();
+      const tools = data.tools;
+      const selected = tools.find(tool => tool.id === selectedId) || tools[0];
+      toolSelect.replaceChildren();
+      for (const tool of tools) {
+        const option = document.createElement("option");
+        option.value = tool.id;
+        option.textContent = tool.name + (tool.builtin ? " · базовый" : "");
+        toolSelect.append(option);
+      }
+      toolSelect.value = selected.id;
+      if (toolNameInput) toolNameInput.value = selected.name;
+      if (toolDescriptionInput) toolDescriptionInput.value = selected.description || "";
+      if (!preserveDraft) toolPatternDraft = normalizeToolPattern(selected.pattern);
+      toolPatternDraft = normalizeToolPattern(toolPatternDraft);
+      const enabled = new Set(toolPatternDraft.map(([x, y]) => x + "," + y));
+      toolPatternGrid.replaceChildren();
+      for (let y = -TOOL_PATTERN_RADIUS; y <= TOOL_PATTERN_RADIUS; y++) {
+        for (let x = -TOOL_PATTERN_RADIUS; x <= TOOL_PATTERN_RADIUS; x++) {
+          const key = x + "," + y;
+          const cell = document.createElement("button");
+          cell.type = "button";
+          cell.className = "forge-tool-pattern-cell" + (enabled.has(key) ? " is-selected" : "");
+          cell.dataset.x = String(x);
+          cell.dataset.y = String(y);
+          cell.setAttribute("aria-pressed", String(enabled.has(key)));
+          cell.setAttribute("aria-label", "Смещение " + x + ", " + y);
+          cell.disabled = selected.builtin;
+          cell.onclick = () => {
+            if (selected.builtin) return;
+            const next = new Set(toolPatternDraft.map(([px, py]) => px + "," + py));
+            if (key === "0,0") return;
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            toolPatternDraft = [...next].map(entry => entry.split(",").map(Number));
+            renderCustomToolEditor(toolSelect.value, true);
+          };
+          toolPatternGrid.append(cell);
+        }
+      }
+      if (toolDeleteButton) {
+        toolDeleteButton.disabled = selected.builtin;
+        toolDeleteButton.hidden = selected.builtin;
+      }
+      if (toolNameInput) toolNameInput.disabled = selected.builtin;
+      if (toolDescriptionInput) toolDescriptionInput.disabled = selected.builtin;
+      if (toolSaveButton) toolSaveButton.disabled = selected.builtin;
+      recordForgeDiagnostic("custom_tool_editor_opened", {
+        toolId: selected.id, builtin: selected.builtin, points: toolPatternDraft.length
+      }, "DEBUG");
+    };
 
     if (toolsPanel) toolsPanel.hidden = false;
     if (toolsToggle && toolsPanel) {
@@ -2697,6 +3141,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const palette = readPalette();
       try {
         renderPatternPreview(previewCanvas, seed, targetMaterialId, settings, palette);
+        this._renderGenerationPreview = renderPreview;
+        this._syncGenerationPreview();
         const colorNames = getDraftColorNames();
         this._generationPreviewSignature = JSON.stringify({
           seed, materialId: targetMaterialId, settings, palette, colorNames
@@ -2722,6 +3168,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this._previewTimer = window.setTimeout(renderPreview, 140);
     };
     this._scheduleGenerationPreview = schedulePreview;
+    this._renderGenerationPreview = renderPreview;
+    this._generationPreviewEnabled = this._generationPreviewEnabled !== false;
 
     const loadCurrentMaterialSettings = () => {
       setEditorToMaterial(privateGridCache, true);
@@ -2731,8 +3179,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._refreshBrushPalette = updateBrushPalette;
 
     setEditorToMaterial(privateGridCache, true);
-    brushModeButton.textContent = "Кисть ВЫКЛ";
-    showGridButton.textContent = "Показать всю сетку GM";
+    this._syncBrushModeButtons();
+    this._syncMaterialAccent(materialId());
 
     palettePagePrev.onclick = () => {
       palettePage = Math.max(0, palettePage - 1);
@@ -2785,7 +3233,17 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       input.addEventListener("input", schedulePreview);
       input.addEventListener("change", schedulePreview);
     }
-    previewButton.onclick = renderPreview;
+    previewButton.onclick = () => {
+      this._generationPreviewEnabled = true;
+      renderPreview();
+      this._syncGenerationPreview();
+    };
+    const hidePreviewButton = editor.querySelector("#forge-preview-hide");
+    if (hidePreviewButton) hidePreviewButton.onclick = () => {
+      this._generationPreviewEnabled = false;
+      this._syncGenerationPreview();
+      recordForgeDiagnostic("generation_preview_hidden", { materialId: materialId() });
+    };
     randomSeedButton.onclick = () => {
       seedInput.value = makeSeed();
       renderPreview();
@@ -2796,52 +3254,58 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         await ensurePrivateGrid();
         this._progressBrushEnabled = false;
         this._progressStroke = null;
-        if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
         this._gmRevealAll = !this._gmRevealAll;
         this._gmGridCache = null;
         this._edit = false;
-        brushModeButton.textContent = "Кисть ВЫКЛ";
-        showGridButton.textContent = this._gmRevealAll ? "Скрыть полную сетку GM" : "Показать всю сетку GM";
+        this._syncBrushModeButtons();
         this._draw(this.element.querySelector("#forge-grid-canvas"));
       } catch (error) {
         console.error("[Fantasy Forge] Could not show private grid.", error);
         ui.notifications.error("Не удалось открыть скрытую сетку GM.");
       }
     };
-    brushModeButton.onclick = () => {
-      this._progressBrushEnabled = false;
-      this._progressStroke = null;
-      if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
-      if (!this._gmRevealAll) {
-        ui.notifications.warn("Сначала нажми «Показать всю сетку GM».");
-        return;
+    brushModeButton.onclick = async () => {
+      try {
+        await ensurePrivateGrid();
+        this._progressBrushEnabled = false;
+        this._progressStroke = null;
+        if (!this._gmRevealAll && !this._edit) {
+          this._gmRevealAll = true;
+          this._gmGridCache = null;
+        }
+        this._edit = !this._edit;
+        this._syncBrushModeButtons();
+        this._draw(this.element.querySelector("#forge-grid-canvas"));
+        recordForgeDiagnostic("color_brush_toggled", { enabled: this._edit, materialId: materialId() });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось включить кисть цвета.");
       }
-      this._edit = !this._edit;
-      brushModeButton.textContent = this._edit ? "Кисть ВКЛ" : "Кисть ВЫКЛ";
-      this._draw(this.element.querySelector("#forge-grid-canvas"));
     };
 
     if (progressBrushAction) {
       progressBrushAction.value = this._progressBrushAction || "open";
       progressBrushAction.onchange = () => {
         this._progressBrushAction = progressBrushAction.value === "close" ? "close" : "open";
+        this._syncBrushModeButtons();
       };
     }
     if (progressBrushButton) {
-      progressBrushButton.textContent = this._progressBrushEnabled ? "Кисть прогресса ВКЛ" : "Кисть прогресса ВЫКЛ";
       progressBrushButton.onclick = () => {
-        if (this._gmRevealAll) {
-          ui.notifications.warn("Сначала скрой полную скрытую сетку GM.");
-          return;
-        }
         this._progressBrushEnabled = !this._progressBrushEnabled;
         this._progressBrushAction = progressBrushAction?.value === "close" ? "close" : "open";
         this._edit = false;
-        brushModeButton.textContent = "Кисть ВЫКЛ";
-        progressBrushButton.textContent = this._progressBrushEnabled
-          ? "Кисть прогресса ВКЛ"
-          : "Кисть прогресса ВЫКЛ";
+        if (this._progressBrushEnabled) {
+          this._gmRevealAll = false;
+          this._gmGridCache = null;
+        }
+        this._progressStroke = null;
+        this._syncBrushModeButtons();
         this._draw(this.element.querySelector("#forge-grid-canvas"));
+        recordForgeDiagnostic("progress_brush_toggled", {
+          enabled: this._progressBrushEnabled,
+          action: this._progressBrushAction,
+          materialId: materialId()
+        });
       };
     }
     if (progressCopyButton) {
@@ -2948,9 +3412,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
         privateGridErrorNotified = false;
         updateBrushPalette();
-        showGridButton.textContent = "Показать всю сетку GM";
-        brushModeButton.textContent = "Кисть ВЫКЛ";
-
+        this._syncBrushModeButtons();
         const nextView = getStoredPublicState(this._viewUserId || game.user.id, result.map);
         this.constructor.updateSharedState(nextView);
         broadcastGridChanged();
@@ -3044,9 +3506,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this.constructor.updateSharedState(nextView);
         broadcastGridChanged();
         setEditorToMaterial(result.map, true);
-        showGridButton.textContent = "Показать всю сетку GM";
-        brushModeButton.textContent = "Кисть ВЫКЛ";
-        if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
+        this._syncBrushModeButtons();
         this._draw(this.element.querySelector("#forge-grid-canvas"));
         updateLibraryList(pattern.id);
         renderPreview();
@@ -3068,9 +3528,92 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (libraryStatus) libraryStatus.textContent = "Паттерн удалён.";
     };
 
+    if (toolSelect) {
+      toolSelect.onchange = () => renderCustomToolEditor(toolSelect.value);
+      renderCustomToolEditor(this._selectedCustomToolId || DEFAULT_FORGE_TOOL.id);
+    }
+    if (toolCreateButton) toolCreateButton.onclick = async () => {
+      try {
+        const created = await enqueueCraftingOperation(async () => {
+          assertCurrentAuthority();
+          const data = getForgeCraftingData();
+          if (data.tools.length >= MAX_CUSTOM_TOOLS + 1) throw new Error("Достигнут лимит пользовательских инструментов.");
+          let id = "";
+          do {
+            id = "tool-" + makeSeed().replace(/[^a-z0-9]/gi, "").slice(0, 20);
+          } while (data.tools.some(tool => tool.id === id));
+          data.tools.push({
+            id, name: "Новый инструмент", description: "",
+            pattern: [[0,0]], builtin: false, updatedAt: Date.now()
+          });
+          await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+          return id;
+        });
+        this._selectedCustomToolId = created;
+        renderCustomToolEditor(created);
+        ui.notifications.info("Создан пользовательский инструмент. Настрой форму и сохрани её.");
+        recordForgeDiagnostic("custom_tool_created", { toolId: created });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось создать инструмент.");
+      }
+    };
+    if (toolSaveButton) toolSaveButton.onclick = async () => {
+      const id = toolSelect?.value;
+      const name = String(toolNameInput?.value || "").trim().slice(0, 64);
+      if (!name) return ui.notifications.warn("Укажи название инструмента.");
+      const description = String(toolDescriptionInput?.value || "").trim().slice(0, 160);
+      const pattern = normalizeToolPattern(toolPatternDraft);
+      try {
+        await enqueueCraftingOperation(async () => {
+          assertCurrentAuthority();
+          const data = getForgeCraftingData();
+          const tool = data.tools.find(entry => entry.id === id);
+          if (!tool || tool.builtin) throw new Error("Выбранный инструмент нельзя изменить.");
+          tool.name = name;
+          tool.description = description;
+          tool.pattern = pattern;
+          tool.updatedAt = Date.now();
+          await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+        });
+        renderCustomToolEditor(id);
+        ui.notifications.info("Форма инструмента сохранена.");
+        recordForgeDiagnostic("custom_tool_saved", { toolId: id, cells: pattern.length });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось сохранить инструмент.");
+      }
+    };
+    if (toolDeleteButton) toolDeleteButton.onclick = async () => {
+      const id = toolSelect?.value;
+      const existing = getForgeCraftingData().tools.find(entry => entry.id === id);
+      if (!existing || existing.builtin) return;
+      if (!window.confirm("Удалить инструмент «" + existing.name + "»? Профили, использовавшие его, перейдут на стандартный молот.")) return;
+      try {
+        await enqueueCraftingOperation(async () => {
+          assertCurrentAuthority();
+          const data = getForgeCraftingData();
+          const tool = data.tools.find(entry => entry.id === id);
+          if (!tool || tool.builtin) return false;
+          data.tools = data.tools.filter(entry => entry.id !== id);
+          for (const profile of Object.values(data.profiles)) {
+            if (profile.toolId === id) profile.toolId = DEFAULT_FORGE_TOOL.id;
+          }
+          await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+          return true;
+        });
+        this._selectedCustomToolId = DEFAULT_FORGE_TOOL.id;
+        renderCustomToolEditor(DEFAULT_FORGE_TOOL.id);
+        ui.notifications.info("Инструмент удалён.");
+        recordForgeDiagnostic("custom_tool_deleted", { toolId: id });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось удалить инструмент.");
+      }
+    };
+
     updateLibraryList();
     updateBrushPalette();
     renderPreview();
+    this._syncBrushModeButtons();
+    this._syncMaterialAccent(materialId());
   }
 
   _observeCanvasResize(canvas) {
@@ -3144,6 +3687,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (this._previewTimer) window.clearTimeout(this._previewTimer);
     this._previewTimer = null;
     this._scheduleGenerationPreview = null;
+    this._renderGenerationPreview = null;
+    this._generationPreviewVisible = false;
+    this._generationPreviewTabActive = false;
     this._refreshBrushPalette = null;
     this._refreshMaterialPalette = null;
     this._brushStroke = null;
@@ -3178,6 +3724,51 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const label = this.element.querySelector("#forge-zoom-value");
     const view = this.constructor.viewState.get(this);
     if (label && view) label.textContent = `${Math.round(view.zoom * 100)}%`;
+  }
+
+  _syncMaterialAccent(materialId) {
+    const shell = this.element?.querySelector?.(".forge-grid-shell");
+    if (shell && getMaterial(materialId)) shell.dataset.ffMaterial = materialId;
+  }
+
+  _syncBrushModeButtons() {
+    const colorButton = this.element?.querySelector?.("#forge-brush-mode-btn");
+    const progressButton = this.element?.querySelector?.("#forge-progress-brush-mode-btn");
+    const fullGridButton = this.element?.querySelector?.("#forge-open-grid-btn");
+    const progressAction = this._progressBrushAction === "close" ? "close" : "open";
+    const setState = (button, active, onText, offText) => {
+      if (!button) return;
+      button.classList?.toggle("is-active", Boolean(active));
+      button.setAttribute?.("aria-pressed", String(Boolean(active)));
+      button.textContent = active ? onText : offText;
+    };
+    setState(colorButton, Boolean(this._edit), "Кисть цвета ВКЛ", "Кисть цвета ВЫКЛ");
+    setState(progressButton, Boolean(this._progressBrushEnabled),
+      progressAction === "close" ? "Кисть закрытия ВКЛ" : "Кисть открытия ВКЛ",
+      progressAction === "close" ? "Кисть закрытия ВЫКЛ" : "Кисть открытия ВЫКЛ");
+    setState(fullGridButton, Boolean(this._gmRevealAll),
+      "Скрыть полную сетку GM", "Показать всю сетку GM");
+  }
+
+  _syncGenerationPreview() {
+    const canvas = this.element?.querySelector?.("#forge-generation-preview-canvas");
+    if (!canvas) return;
+    const visible = Boolean(this._generationPreviewEnabled && this._generationPreviewTabActive);
+    this._generationPreviewVisible = visible;
+    canvas.hidden = !visible;
+    canvas.setAttribute?.("aria-hidden", String(!visible));
+    const board = this.element?.querySelector?.("#forge-grid-canvas");
+    if (!board || !visible) return;
+    const width = board.clientWidth || 700;
+    const height = board.clientHeight || 650;
+    const view = this.constructor.viewState.get(this) || { zoom: 1, ox: 0, oy: 0 };
+    const geometry = this._getGridGeometry(width, height);
+    canvas.style.left = geometry.originX + "px";
+    canvas.style.top = geometry.originY + "px";
+    canvas.style.width = geometry.boardSize + "px";
+    canvas.style.height = geometry.boardSize + "px";
+    canvas.style.transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+    canvas.style.transformOrigin = "top left";
   }
 
   _getGridGeometry(width, height) {
@@ -3400,6 +3991,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const image = root.querySelector("#ff-grid-image");
     const overlay = root.querySelector("#ff-board-overlay");
     const effects = root.querySelector("#ff-effects-canvas");
+    const preview = root.querySelector("#forge-generation-preview-canvas");
     const applyBoardGeometry = element => {
       if (!element) return;
       const values = {
@@ -3415,6 +4007,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     applyBoardGeometry(image);
     applyBoardGeometry(overlay);
+    applyBoardGeometry(preview);
+    if (preview) {
+      preview.style.opacity = "0.88";
+      preview.hidden = !(this._generationPreviewEnabled && this._generationPreviewTabActive);
+    }
     if (effects) {
       if (effects.width !== pixelWidth) effects.width = pixelWidth;
       if (effects.height !== pixelHeight) effects.height = pixelHeight;
@@ -3470,8 +4067,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
 
     canvas.oncontextmenu = async event => {
-      if (!isCurrentAuthority() || event.button !== 2) return;
+      if (event.button !== 2) return;
       const view = this.constructor.viewState.get(this);
+      if (isCurrentAuthority() && (this._edit || this._progressBrushEnabled || this._generationPreviewVisible)) {
+        event.preventDefault();
+        return;
+      }
+      if (!isCurrentAuthority()) return;
       const cell = getCell(event);
       if (!cell) return;
       event.preventDefault();
@@ -3495,9 +4097,35 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
 
     canvas.onpointerdown = event => {
-      if (event.button !== 0 || event.isPrimary === false) return;
       const view = this.constructor.viewState.get(this);
-      if (!view) return;
+      if (!view || event.isPrimary === false) return;
+      const brushNavigationMode = isCurrentAuthority() && (this._edit || this._progressBrushEnabled);
+      if (event.button === 2 && brushNavigationMode) {
+        event.preventDefault();
+        view.pointerId = event.pointerId;
+        view.dragging = true;
+        view.rightButtonPan = true;
+        view.startX = event.clientX;
+        view.startY = event.clientY;
+        view.originX = view.ox;
+        view.originY = view.oy;
+        view.pan = false;
+        canvas.classList.add("ff-is-dragging");
+        try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+        recordForgeDiagnostic("canvas_pan_started", {
+          pointerType: event.pointerType || "mouse",
+          button: "right",
+          brushMode: this._edit ? "color" : "progress",
+          materialId: this._material || MATERIALS[0].id,
+          zoom: view.zoom
+        }, "DEBUG");
+        return;
+      }
+      if (event.button !== 0) return;
+      if (this._generationPreviewVisible) {
+        event.preventDefault();
+        return;
+      }
       if (isCurrentAuthority() && this._edit && this._gmRevealAll) {
         const cell = getCell(event);
         if (!cell) return;
@@ -3594,6 +4222,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const finalX = view.ox, finalY = view.oy;
       const wasPointerUp = event?.type === "pointerup";
       view.dragging = false;
+      view.rightButtonPan = false;
       view.pointerId = null;
       if (!wasPointerUp) view.pan = false;
       canvas.classList.remove("ff-is-dragging");
@@ -3632,6 +4261,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     canvas.onclick = async event => {
       const view = this.constructor.viewState.get(this);
+      if (this._generationPreviewVisible) return;
       if (view?.brushPainting || view?.progressPainting) return;
       if (isCurrentAuthority() && this._progressBrushEnabled) return;
       if (this._suppressNextCanvasClick) {
@@ -3652,6 +4282,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         payload.scope = this._gmProgressScope === "all" || game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all"
           ? "all" : "selected";
       }
+      const clientFootprint = game.user?.isGM
+        ? [cell.y * GRID_SIZE + cell.x]
+        : buildPlayerRevealIndices(getForgeCraftingData(), game.user.id, cell.x, cell.y).indices;
       if (shouldIgnoreRevealClick({
         isActiveGM: isCurrentAuthority(),
         privateGridVisible: this._gmRevealAll,
@@ -3659,7 +4292,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         publicState: this.constructor.sharedState,
         materialId: payload.material,
         x: payload.x,
-        y: payload.y
+        y: payload.y,
+        indices: clientFootprint
       })) return;
 
       const revealStartedAt = Date.now();
@@ -3731,6 +4365,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       .filter(panel => panel.dataset?.group === group);
     const activePanel = panels.find(panel => panel.dataset?.tab === tabId);
     const nav = navElement || root.querySelector?.(".ff-tab-nav");
+    this._generationPreviewTabActive = tabId === "design";
     const navItems = Array.from(nav?.querySelectorAll?.(".item[data-tab]") ?? []);
     const availableTabs = new Set(panels.map(panel => panel.dataset.tab));
 
@@ -3760,6 +4395,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       panel.hidden = !isActive;
       panel.setAttribute?.("role", "tabpanel");
       panel.setAttribute?.("aria-hidden", String(!isActive));
+    }
+    this._syncGenerationPreview();
+    if (this._generationPreviewTabActive && this._generationPreviewEnabled) {
+      this._renderGenerationPreview?.();
     }
 
     // ApplicationV2 owns the state object; keep its public tabGroups view aligned
@@ -4116,6 +4755,111 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 }
 
+class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
+  constructor(userId, options = {}) {
+    super({ ...options, id: "fantasy-forge-player-profile-" + String(userId || "unknown") });
+    this.userId = normalizeUserId(userId);
+  }
+  static DEFAULT_OPTIONS = {
+    id: "fantasy-forge-player-profile",
+    window: { title: "Профиль кузнеца", resizable: true },
+    position: { width: 520, height: 680 },
+    classes: ["fantasy-forge", "fantasy-forge-profile"]
+  };
+  static PARTS = { main: { template: "modules/fantasy-forge/templates/profile.hbs" } };
+
+  async _prepareContext(options = {}) {
+    const base = typeof super._prepareContext === "function" ? await super._prepareContext(options) : {};
+    const user = game.users?.get(this.userId);
+    if (!user || user.isBanned) throw new Error("Профиль игрока недоступен.");
+    if (!game.user?.isGM && user.id !== game.user?.id) {
+      throw new Error("Игрок может просматривать только собственный профиль кузнеца.");
+    }
+    const data = getForgeCraftingData();
+    const profile = getForgeCraftingProfile(data, user.id);
+    const tool = data.tools.find(entry => entry.id === profile.toolId) || data.tools[0];
+    const stats = profile.stats;
+    const materials = MATERIALS.map(material => ({
+      id: material.id, label: material.label, count: stats.byMaterial[material.id] || 0
+    }));
+    const itemStats = ITEMS.map(item => ({
+      id: item.id, label: item.label, count: stats.byItem[item.id] || 0
+    })).filter(item => item.count > 0);
+    const qualityLabels = {
+      ordinary: "Обычное", good: "Хорошее", excellent: "Превосходное",
+      masterwork: "Мастерское", legendary: "Легендарное"
+    };
+    const qualityStats = Object.entries(qualityLabels).map(([id, label]) => ({
+      id, label, count: stats.byQuality[id] || 0
+    })).filter(item => item.count > 0);
+    const tools = data.tools.map(entry => ({
+      id: entry.id, name: entry.name, selected: entry.id === profile.toolId
+    }));
+    const toolStats = data.tools.map(entry => ({
+      id: entry.id, name: entry.name, count: stats.byTool[entry.id] || 0
+    })).filter(entry => entry.count > 0);
+    return {
+      ...base,
+      userId: user.id,
+      userName: user.name || user.id,
+      userInitial: String(user.name || user.id).slice(0, 1).toUpperCase(),
+      isGM: isCurrentAuthority(),
+      mastery: profile.mastery,
+      toolId: tool.id,
+      toolName: tool.name,
+      tools,
+      totalCrafts: stats.totalCrafts,
+      successes: stats.successes,
+      failures: stats.failures,
+      successRate: stats.totalCrafts ? Math.round(stats.successes / stats.totalCrafts * 100) : 0,
+      totalDurationMs: stats.totalDurationMs,
+      totalDurationLabel: (stats.totalDurationMs / 1000).toFixed(1) + " с",
+      averageDurationLabel: stats.totalCrafts
+        ? (stats.totalDurationMs / stats.totalCrafts / 1000).toFixed(1) + " с"
+        : "—",
+      lastCraftAt: stats.lastCraftAt ? new Date(stats.lastCraftAt).toLocaleString() : "Пока нет ковок",
+      materials,
+      itemStats,
+      qualityStats,
+      toolStats,
+      recentEvents: [...stats.recentEvents].reverse().map(event => ({
+        ...event,
+        isSuccess: event.outcome === "success",
+        materialLabel: getMaterial(event.materialId)?.label || event.materialId,
+        itemLabel: ITEMS.find(item => item.id === event.itemType)?.label || event.itemType,
+        outcomeLabel: event.outcome === "success" ? "Успех" : "Неудача",
+        qualityLabel: qualityLabels[event.quality] || "—",
+        toolLabel: event.toolName || data.tools.find(tool => tool.id === event.toolId)?.name || event.toolId,
+        dateLabel: event.at ? new Date(event.at).toLocaleString() : "—",
+        durationLabel: event.durationMs ? (event.durationMs / 1000).toFixed(1) + " с" : "—"
+      }))
+    };
+  }
+
+  _onRender(context, options) {
+    super._onRender(context, options);
+    const masteryInput = this.element?.querySelector?.("#forge-profile-mastery");
+    const masteryOutput = this.element?.querySelector?.(".ff-profile-controls output");
+    masteryInput?.addEventListener?.("input", () => {
+      if (masteryOutput) masteryOutput.textContent = masteryInput.value + " / 10";
+    });
+    const save = this.element?.querySelector?.("#forge-profile-save");
+    if (!save || !isCurrentAuthority()) return;
+    save.onclick = async () => {
+      try {
+        const mastery = Number(this.element.querySelector("#forge-profile-mastery")?.value || 1);
+        const toolId = this.element.querySelector("#forge-profile-tool")?.value || DEFAULT_FORGE_TOOL.id;
+        await updateForgeCraftingProfile(this.userId, { mastery, toolId });
+        ui.notifications.info("Профиль кузнеца сохранён.");
+        await this.render({ force: true });
+      } catch (error) {
+        console.error("[Fantasy Forge] Could not update crafting profile.", error);
+        ui.notifications.error(error?.message || "Не удалось сохранить профиль кузнеца.");
+      }
+    };
+  }
+}
+
 window.FantasyForge = {
   MODULE_ID,
   ForgeGridApp,
@@ -4133,7 +4877,26 @@ window.FantasyForge = {
     resetUserProgressForMaterial, migrateLegacySharedProgress, buildUserProgressView,
     replaceMaterialGrid, sameMaterialGridDefinition, rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
-    buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange
+    buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange,
+    normalizeToolPattern, normalizeForgeTools, normalizeForgeStats, normalizeForgeCraftingData,
+    getForgeCraftingProfile, scaleForgeToolPattern, buildForgeCraftingEvent, buildPlayerRevealIndices
+  },
+  crafting: {
+    recordEvent: recordForgeCraftingEvent,
+    getData: getForgeCraftingData,
+    getProfile: userId => getForgeCraftingProfile(getForgeCraftingData(), userId),
+    scaleToolPattern: (toolId, mastery) => {
+      const data = getForgeCraftingData();
+      const tool = data.tools.find(entry => entry.id === toolId) || data.tools[0];
+      return scaleForgeToolPattern(tool.pattern, mastery);
+    },
+    getToolFootprint: userId => {
+      const data = getForgeCraftingData();
+      const profile = getForgeCraftingProfile(data, userId);
+      const tool = data.tools.find(entry => entry.id === profile.toolId) || data.tools[0];
+      return scaleForgeToolPattern(tool.pattern, profile.mastery);
+    },
+    setProfile: updateForgeCraftingProfile
   },
   ui: {
     themes: [...UI_THEMES],

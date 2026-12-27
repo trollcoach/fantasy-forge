@@ -12,6 +12,10 @@ const template = fs.readFileSync(
   path.join(__dirname, "../module-source/templates/grid.hbs"),
   "utf8"
 );
+const profileTemplate = fs.readFileSync(
+  path.join(__dirname, "../module-source/templates/profile.hbs"),
+  "utf8"
+);
 const css = fs.readFileSync(
   path.join(__dirname, "../module-source/styles/forge.css"),
   "utf8"
@@ -1586,7 +1590,7 @@ test("diagnostics bundle captures the currently open client's material, canvas a
   };
   runtime.ui.windows.forge = app;
   const bundle = runtime.sandbox.window.FantasyForge.diagnostics.buildDiagnosticsBundle();
-  assert.equal(bundle.schemaVersion, 3);
+  assert.equal(bundle.schemaVersion, 4);
   assert.equal(bundle.forge.materialId, "steel");
   assert.equal(bundle.forge.viewedUserId, "player-1");
   assert.equal(bundle.runtime.appOpen, true);
@@ -1866,10 +1870,330 @@ test("all legacy GM operations remain wired after the interface reorganization",
   for (const marker of [
     "generate.onclick = async () =>", "librarySaveButton.onclick = async () =>",
     "libraryApplyButton.onclick = async () =>", "libraryDeleteButton.onclick = async () =>",
-    "progressCopyButton.onclick = async () =>", "brushModeButton.onclick = () =>",
+    "progressCopyButton.onclick = async () =>", "brushModeButton.onclick = async () =>",
     "progressBrushButton.onclick = () =>", "materialSelect.onchange = () =>",
     "viewUserSelect.onchange = async () =>", "playerOverlayButton.onclick = () =>"
   ]) assert.ok(source.includes(marker), "Missing legacy operation binding: " + marker);
   assert.match(template, /id="forge-gm-editor" class="ff-editor-root"/);
   assert.match(source, /this\._bindEditor\(\)/);
 });
+
+
+test("tool patterns normalize safely, remain unique and always contain the impact origin", () => {
+  const pattern = plain(grid.normalizeToolPattern([
+    [0, 0], [1, 0], [1, 0], [99, 2], ["2", 1], [-4, 3], [0, 0]
+  ]));
+  assert.deepEqual(pattern, [[0, 0], [1, 0], [2, 1], [-4, 3]]);
+  const tools = plain(grid.normalizeForgeTools([
+    { id: "custom-1", name: "Клиновидное зубило", pattern: [[-1, 0], [0, 0], [1, 0]] },
+    { id: "custom-1", name: "Дубликат", pattern: [[0, 0]] },
+    { id: "bad", name: "", pattern: [[0, 0]] }
+  ]));
+  assert.equal(tools[0].id, "standard-hammer");
+  assert.equal(tools.length, 2);
+  assert.equal(tools[1].name, "Клиновидное зубило");
+  assert.equal(tools[1].pattern.length, 3);
+});
+
+test("repeat-click filtering checks every cell in the player's tool footprint, not only its center", () => {
+  const publicState = grid.sanitizePublicState({
+    openedByMaterial: {
+      iron: { "10,11": { x: 10, y: 11, color: "#ffffff", result: "Found", itemType: "sword" } }
+    }
+  });
+  const footprint = [11 * 100 + 10, 11 * 100 + 9];
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: false, privateGridVisible: false, brushMode: false,
+    publicState, materialId: "iron", x: 10, y: 11, indices: footprint
+  }), false);
+  const completed = grid.setUserProgressCells(
+    grid.normalizePrivateMap({ seed: "repeat-footprint" }, "repeat-footprint"),
+    "player-1", "iron", footprint, "open"
+  ).map;
+  const completeState = grid.buildUserProgressView(completed, "player-1");
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: false, privateGridVisible: false, brushMode: false,
+    publicState: completeState, materialId: "iron", x: 10, y: 11, indices: footprint
+  }), true);
+});
+
+test("player reveal footprint uses the stored profile tool and mastery and clips at board edges", () => {
+  const data = {
+    tools: [{ id: "custom-cross", name: "Крестовое зубило", pattern: [[0,0],[-1,0],[1,0],[0,-1],[0,1]] }],
+    profiles: { "player-1": { mastery: 5, toolId: "custom-cross" } }
+  };
+  const center = plain(grid.buildPlayerRevealIndices(data, "player-1", 10, 11));
+  assert.equal(center.toolId, "custom-cross");
+  assert.equal(center.toolName, "Крестовое зубило");
+  assert.equal(center.mastery, 5);
+  assert.ok(center.indices.length > 5);
+  assert.ok(center.indices.includes(11 * 100 + 10));
+
+  const corner = plain(grid.buildPlayerRevealIndices(data, "player-1", 0, 0));
+  assert.ok(corner.indices.includes(0));
+  assert.ok(corner.indices.every(index => index >= 0 && index < 10000));
+  assert.equal(new Set(corner.indices).size, corner.indices.length);
+});
+
+test("authenticated player reveal applies server-side mastery and custom tool footprint, ignoring client tool claims", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const data = {
+    schemaVersion: 1,
+    tools: [{ id: "custom-wide", name: "Широкое зубило", pattern: [[0,0],[-1,0],[1,0]] }],
+    profiles: { "player-1": { mastery: 5, toolId: "custom-wide" } }
+  };
+  await runtime.game.settings.set("fantasy-forge", "craftingProfilesAndTools", data);
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+  const expected = plain(grid.buildPlayerRevealIndices(data, "player-1", 10, 11));
+  const state = await reveal({
+    x: 10, y: 11, material: "iron",
+    mastery: 10, toolId: "standard-hammer", scope: "all", targetUserId: "gm-1"
+  }, { sender: { id: "player-1" } });
+  const expectedKeys = expected.indices.map(index => (index % 100) + "," + Math.floor(index / 100)).sort();
+  assert.deepEqual(Object.keys(state.openedByMaterial.iron).sort(), expectedKeys);
+  const map = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
+  assert.deepEqual(map.progressByUser["player-1"].iron, expected.indices);
+  assert.equal(map.progressByUser["gm-1"], undefined);
+  assert.ok(expected.indices.length > 1);
+});
+
+test("crafting profiles sanitize mastery, assigned tools and persistent statistics", () => {
+  const data = plain(grid.normalizeForgeCraftingData({
+    schemaVersion: 999,
+    tools: [{ id: "custom-axe", name: "Боевой молот", pattern: [[-1, 0], [0, 0], [1, 0]] }],
+    profiles: {
+      "player-1": {
+        mastery: 99,
+        toolId: "custom-axe",
+        stats: {
+          totalCrafts: 17, successes: 12, failures: 5,
+          byMaterial: { iron: 10, unknown: 900 },
+          byItem: { sword: 12, invalid: 50 },
+          byQuality: { masterwork: 3, invalid: 9 },
+          totalDurationMs: 125000,
+          recentEvents: [{ id: "e1", materialId: "iron", itemType: "sword", outcome: "success" }]
+        }
+      },
+      "player-2": { mastery: -4, toolId: "missing-tool" }
+    }
+  }));
+  assert.equal(data.schemaVersion, 1);
+  assert.equal(data.profiles["player-1"].mastery, 10);
+  assert.equal(data.profiles["player-1"].toolId, "custom-axe");
+  assert.equal(data.profiles["player-1"].stats.totalCrafts, 17);
+  assert.deepEqual(data.profiles["player-1"].stats.byMaterial, { iron: 10 });
+  assert.equal(data.profiles["player-1"].stats.byItem.invalid, undefined);
+  assert.equal(data.profiles["player-2"].mastery, 1);
+  assert.equal(data.profiles["player-2"].toolId, "standard-hammer");
+});
+
+test("mastery expands the same configured tool shape without losing origin or symmetry", () => {
+  const base = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]];
+  const novice = plain(grid.scaleForgeToolPattern(base, 1));
+  const expert = plain(grid.scaleForgeToolPattern(base, 10));
+  const noviceSet = new Set(novice.map(([x, y]) => x + "," + y));
+  const expertSet = new Set(expert.map(([x, y]) => x + "," + y));
+  assert.ok(noviceSet.has("0,0"));
+  assert.ok(expertSet.has("0,0"));
+  assert.ok(expertSet.size > noviceSet.size);
+  for (const [x, y] of expert) {
+    assert.ok(expertSet.has((-x) + "," + y), "horizontal symmetry at " + x + "," + y);
+    assert.ok(expertSet.has(x + "," + (-y)), "vertical symmetry at " + x + "," + y);
+  }
+});
+
+test("crafting event aggregation counts outcome, material, item, quality, duration and bounded history", () => {
+  let data = plain(grid.normalizeForgeCraftingData(null));
+  for (let index = 0; index < 35; index++) {
+    const result = grid.buildForgeCraftingEvent(data, "player-1", {
+      id: "craft-" + index,
+      materialId: index % 2 ? "iron" : "steel",
+      itemType: "sword",
+      outcome: index % 3 ? "success" : "failure",
+      quality: index % 3 ? "good" : "ordinary",
+      durationMs: 1500,
+      toolId: "standard-hammer"
+    }, "2026-12-27T15:00:00.000Z");
+    data = plain(result.data);
+  }
+  const profile = plain(grid.getForgeCraftingProfile(data, "player-1"));
+  assert.equal(profile.stats.totalCrafts, 35);
+  assert.equal(profile.stats.successes, 23);
+  assert.equal(profile.stats.failures, 12);
+  assert.equal(profile.stats.byMaterial.iron + profile.stats.byMaterial.steel, 35);
+  assert.equal(profile.stats.byItem.sword, 35);
+  assert.equal(profile.stats.byTool["standard-hammer"], 35);
+  assert.equal(profile.stats.recentEvents[0].toolName, "Стандартный молот");
+  assert.equal(profile.stats.totalDurationMs, 52500);
+  assert.equal(profile.stats.recentEvents.length, 30);
+  assert.equal(profile.stats.recentEvents[0].id, "craft-5");
+  assert.equal(profile.stats.recentEvents[29].id, "craft-34");
+  assert.throws(() => grid.buildForgeCraftingEvent(data, "player-1", {
+    materialId: "unknown", itemType: "sword", outcome: "success"
+  }), /корректные материал и изделие/);
+});
+
+test("craft event IDs are idempotent and invalid outcomes are rejected", () => {
+  const first = grid.buildForgeCraftingEvent(null, "player-1", {
+    id: "stable-event-1", materialId: "iron", itemType: "sword", outcome: "success"
+  }, "2026-12-27T15:00:00.000Z");
+  const duplicate = grid.buildForgeCraftingEvent(first.data, "player-1", {
+    id: "stable-event-1", materialId: "iron", itemType: "sword", outcome: "success"
+  }, "2026-12-27T15:01:00.000Z");
+  assert.equal(first.duplicate, false);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.data.profiles["player-1"].stats.totalCrafts, 1);
+  assert.throws(() => grid.buildForgeCraftingEvent(first.data, "player-1", {
+    id: "stable-event-2", materialId: "iron", itemType: "sword", outcome: "maybe"
+  }), /success или failure/);
+});
+
+test("craft event query trusts Foundry sender identity and persists a player's aggregate in world settings", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const handler = runtime.sandbox.CONFIG.queries["fantasy-forge.recordCraftingEvent"];
+  await assert.rejects(
+    handler({ materialId: "steel", itemType: "sword", outcome: "success" }, {}),
+    /Не удалось подтвердить активного пользователя/
+  );
+  const profile = await handler(
+    { materialId: "steel", itemType: "sword", outcome: "success", quality: "excellent", durationMs: 4200 },
+    { sender: { id: "player-1" } }
+  );
+  assert.equal(profile.stats.totalCrafts, 1);
+  assert.equal(profile.stats.successes, 1);
+  assert.equal(profile.stats.byMaterial.steel, 1);
+  assert.equal(profile.stats.byItem.sword, 1);
+  assert.equal(profile.stats.byQuality.excellent, 1);
+  const stored = runtime.game.settings.get("fantasy-forge", "craftingProfilesAndTools");
+  assert.equal(stored.profiles["player-1"].stats.totalCrafts, 1);
+  assert.equal(stored.profiles["player-1"].stats.recentEvents[0].durationMs, 4200);
+});
+
+test("right-click drag pans the canvas while either GM brush is active and never closes a cell", async () => {
+  for (const brush of ["color", "progress"]) {
+    const runtime = createRuntimeHarness();
+    await runtime.start();
+    const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+    const app = Object.create(App.prototype);
+    const calls = { captures: [], releases: [], persisted: 0 };
+    const classes = new Set();
+    const canvas = {
+      clientWidth: 500, clientHeight: 500,
+      isConnected: true,
+      getBoundingClientRect: () => ({ left: 10, top: 20, width: 500, height: 500 }),
+      setPointerCapture: id => calls.captures.push(id),
+      hasPointerCapture: id => calls.captures.includes(id),
+      releasePointerCapture: id => calls.releases.push(id),
+      classList: { add: x => classes.add(x), remove: x => classes.delete(x) },
+      contains: () => true
+    };
+    app.element = { querySelector: selector => selector === "#forge-grid-canvas" ? canvas : null };
+    app._material = "iron";
+    app._edit = brush === "color";
+    app._gmRevealAll = brush === "color";
+    app._progressBrushEnabled = brush === "progress";
+    app._draw = () => {};
+    app._persistCamera = () => { calls.persisted++; };
+    app._updateLabels = () => {};
+    App.viewState.set(app, { zoom: 1, ox: 0, oy: 0 });
+    app._bindCanvasPointer(canvas);
+
+    let prevented = false;
+    canvas.onpointerdown({
+      button: 2, pointerId: 11, isPrimary: true, pointerType: "mouse",
+      clientX: 100, clientY: 100, preventDefault() { prevented = true; }
+    });
+    assert.equal(prevented, true);
+    assert.deepEqual(calls.captures, [11]);
+    assert.equal(classes.has("ff-is-dragging"), true);
+
+    canvas.onpointermove({ pointerId: 11, clientX: 146, clientY: 132 });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(App.viewState.get(app).ox, 46);
+    assert.equal(App.viewState.get(app).oy, 32);
+
+    canvas.onpointerup({ type: "pointerup", pointerId: 11 });
+    assert.equal(calls.persisted, 1);
+    assert.equal(classes.has("ff-is-dragging"), false);
+    assert.equal(calls.releases.includes(11), true);
+
+    let contextPrevented = false;
+    await canvas.oncontextmenu({
+      button: 2, clientX: 110, clientY: 120,
+      preventDefault() { contextPrevented = true; }
+    });
+    assert.equal(contextPrevented, true);
+    assert.equal(calls.persisted, 1);
+  }
+});
+
+test("active brush controls publish pressed state and reflect the selected progress action", () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  const makeButton = () => {
+    const values = new Set();
+    const attrs = {};
+    return {
+      textContent: "",
+      attrs,
+      classes: values,
+      classList: { toggle(name, on) { if (on) values.add(name); else values.delete(name); } },
+      setAttribute(name, value) { attrs[name] = String(value); }
+    };
+  };
+  const color = makeButton(), progress = makeButton(), gridButton = makeButton();
+  const app = Object.create(App.prototype);
+  app._edit = true;
+  app._progressBrushEnabled = false;
+  app._gmRevealAll = true;
+  app._progressBrushAction = "close";
+  app.element = { querySelector: selector => {
+    if (selector === "#forge-brush-mode-btn") return color;
+    if (selector === "#forge-progress-brush-mode-btn") return progress;
+    if (selector === "#forge-open-grid-btn") return gridButton;
+    return null;
+  } };
+  app._syncBrushModeButtons();
+  assert.equal(color.attrs["aria-pressed"], "true");
+  assert.equal(color.classes.has("is-active"), true);
+  assert.equal(progress.attrs["aria-pressed"], "false");
+  assert.match(progress.textContent, /закрытия/);
+  assert.equal(gridButton.attrs["aria-pressed"], "true");
+});
+
+test("constructor preview is hosted on the main scene canvas and tool/player profile controls are present", () => {
+  assert.equal((template.match(/id="forge-generation-preview-canvas"/g) || []).length, 1);
+  assert.match(template, /id="ff-scene-layers"[\s\S]*?id="forge-generation-preview-canvas"/);
+  assert.match(template, /id="forge-preview-refresh"/);
+  assert.match(template, /id="forge-preview-hide"/);
+  assert.match(template, /id="forge-custom-tool-pattern"/);
+  assert.match(template, /data-ff-open-profile/);
+  assert.match(source, /new ForgePlayerProfileApp\(userId\)/);
+  assert.match(source, /_syncGenerationPreview\(\)/);
+  assert.match(source, /_generationPreviewTabActive/);
+  assert.match(source, /renderCustomToolEditor\(toolSelect\.value, true\)/);
+  assert.match(source, /data-ff-material|_syncMaterialAccent/);
+  assert.match(css, /ff-generation-preview-layer/);
+  assert.match(css, /forge-player-row/);
+  assert.match(css, /forge-tool-pattern-cell/);
+});
+
+test("crafting statistics and custom tool profile window expose a stable public API", () => {
+  assert.match(source, /window\.FantasyForge\s*=\s*\{/);
+  assert.match(source, /recordEvent: recordForgeCraftingEvent/);
+  assert.match(source, /getProfile: userId => getForgeCraftingProfile/);
+  assert.match(source, /scaleToolPattern:/);
+  assert.match(source, /getToolFootprint:/);
+  assert.match(source, /class ForgePlayerProfileApp/);
+  assert.match(profileTemplate, /Профиль кузнеца/);
+  assert.match(profileTemplate, /forge-profile-mastery/);
+  assert.match(profileTemplate, /forge-profile-tool/);
+  assert.match(profileTemplate, /toolStats/);
+  assert.match(profileTemplate, /recentEvents/);
+  assert.match(source, /forge-profile-save/);
+  assert.match(source, /QUERY_CRAFT_EVENT/);
+  assert.match(source, /scope: "world", config: false,[\s\S]*?type: Object, default: \{ schemaVersion: 1, tools: \[\], profiles: \{\} \}/);
+});
+

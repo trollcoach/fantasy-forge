@@ -1,0 +1,77 @@
+<section class="ff-profile-root">
+  <header class="ff-profile-header">
+    <div class="ff-profile-avatar">{{userInitial}}</div>
+    <div class="ff-profile-heading">
+      <h2>{{userName}}</h2>
+      <span>Профиль кузнеца · Fantasy Forge</span>
+    </div>
+    <span class="ff-profile-mastery-badge">Мастерство {{mastery}} / 10</span>
+  </header>
+
+  <section class="ff-profile-card">
+    <div class="ff-profile-card-heading">
+      <div><h3>Мастерство и инструмент</h3><p>Мастерство масштабирует количество клеток, инструмент сохраняет форму удара.</p></div>
+      <i class="fa-solid fa-hammer" aria-hidden="true"></i>
+    </div>
+    <div class="ff-profile-controls">
+      <label>Уровень мастерства
+        <input id="forge-profile-mastery" type="range" min="1" max="10" step="1" value="{{mastery}}" {{#unless isGM}}disabled{{/unless}}>
+        <output>{{mastery}} / 10</output>
+      </label>
+      <label>Назначенный инструмент
+        <select id="forge-profile-tool" {{#unless isGM}}disabled{{/unless}}>
+          {{#each tools}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{name}}</option>{{/each}}
+        </select>
+      </label>
+      {{#if isGM}}<button id="forge-profile-save" class="ff-primary-button" type="button">Сохранить профиль</button>{{else}}<p class="ff-help">Мастерство и инструмент назначаются мастером мира.</p>{{/if}}
+    </div>
+  </section>
+
+  <section class="ff-profile-card">
+    <div class="ff-profile-card-heading"><div><h3>Статистика ковки</h3><p>Накопленные события ковки, сохраняемые независимо от прогресса сетки.</p></div><i class="fa-solid fa-chart-line" aria-hidden="true"></i></div>
+    <div class="ff-profile-kpis">
+      <div><span>Всего ковок</span><strong>{{totalCrafts}}</strong></div>
+      <div><span>Успехи</span><strong>{{successes}}</strong></div>
+      <div><span>Неудачи</span><strong>{{failures}}</strong></div>
+      <div><span>Успешность</span><strong>{{successRate}}%</strong></div>
+    </div>
+    <div class="ff-profile-stat-columns">
+      <div>
+        <h4>Время работы</h4>
+        <div class="ff-profile-stat-row"><span>Всего</span><strong>{{totalDurationLabel}}</strong></div>
+        <div class="ff-profile-stat-row"><span>В среднем на ковку</span><strong>{{averageDurationLabel}}</strong></div>
+        <div class="ff-profile-stat-row"><span>Последняя ковка</span><strong>{{lastCraftAt}}</strong></div>
+      </div>
+      <div>
+        <h4>По материалам</h4>
+        {{#each materials}}<div class="ff-profile-stat-row"><span>{{label}}</span><strong>{{count}}</strong></div>{{/each}}
+      </div>
+      <div>
+        <h4>По изделиям</h4>
+        {{#each itemStats}}<div class="ff-profile-stat-row"><span>{{label}}</span><strong>{{count}}</strong></div>{{else}}<p class="ff-help">Пока нет данных.</p>{{/each}}
+      </div>
+    </div>
+    <div class="ff-profile-quality">
+      <h4>По инструментам</h4>
+      {{#each toolStats}}<span>{{name}}: <strong>{{count}}</strong></span>{{else}}<p class="ff-help">Пока нет данных.</p>{{/each}}
+    </div>
+    <div class="ff-profile-quality">
+      <h4>Распределение качества</h4>
+      {{#each qualityStats}}<span>{{label}}: <strong>{{count}}</strong></span>{{else}}<p class="ff-help">Качество будет учитываться, когда система ковки начнёт передавать такие результаты.</p>{{/each}}
+    </div>
+  </section>
+
+  <section class="ff-profile-card">
+    <div class="ff-profile-card-heading"><div><h3>Последние события</h3><p>Последние 30 записей сохраняются в профиле.</p></div><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i></div>
+    <div class="ff-profile-history">
+      {{#each recentEvents}}
+        <div class="ff-profile-history-row">
+          <div><strong>{{itemLabel}} · {{materialLabel}}</strong><span>{{dateLabel}} · {{toolLabel}} · {{qualityLabel}}</span></div>
+          <div class="ff-profile-history-result {{#if isSuccess}}is-success{{else}}is-failure{{/if}}">{{outcomeLabel}}</div>
+        </div>
+      {{else}}
+        <p class="ff-help">Статистика пока пуста. Когда игровая система ковки будет вызывать API регистрации события, записи появятся здесь автоматически.</p>
+      {{/each}}
+    </div>
+  </section>
+</section>

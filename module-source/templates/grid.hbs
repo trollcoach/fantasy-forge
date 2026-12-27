@@ -1,4 +1,4 @@
-<section class="forge-grid-shell" data-ff-theme="forge">
+<section class="forge-grid-shell" data-ff-theme="forge" data-ff-material="iron">
   <header class="ff-topbar">
     <div class="ff-brand-row">
       <div class="ff-brand">
@@ -65,12 +65,13 @@
           </div>
           <canvas id="forge-grid-canvas" class="ff-scene-layer ff-material-layer" data-ff-layer="material-mask" aria-label="Сетка кузницы"></canvas>
           <canvas id="ff-effects-canvas" class="ff-scene-layer ff-effects-layer" data-ff-layer="effects" aria-hidden="true"></canvas>
+          <canvas id="forge-generation-preview-canvas" class="ff-generation-preview-layer" width="300" height="300" aria-label="Предпросмотр генерации на основной сетке" hidden></canvas>
           <div id="ff-overlay-layer" class="ff-scene-layer ff-overlay-layer" data-ff-layer="overlays" aria-hidden="true">
             <div id="ff-board-overlay" class="ff-board-overlay"></div>
           </div>
         </div>
         <div class="ff-stage-badges">
-          <span class="ff-stage-hint"><i class="fa-solid fa-hand" aria-hidden="true"></i> Перетаскивание: ЛКМ · Масштаб: колесо</span>
+          <span class="ff-stage-hint"><i class="fa-solid fa-hand" aria-hidden="true"></i> ЛКМ — действие · ПКМ — перемещение при активной кисти · колесо — масштаб</span>
           <span class="ff-stage-layer-hint">Слои сцены готовы к расширению</span>
         </div>
       </div>
@@ -108,7 +109,7 @@
                 <div class="ff-kpi"><span>Открыто в профиле</span><strong>{{openedCount}} / 10 000</strong></div>
               </div>
               {{#if isActiveGM}}
-                <p class="ff-help">Клик по скрытой клетке открывает её выбранному профилю. Правая кнопка закрывает клетку. Для массовых открытий используй прогресс-кисть в разделе «Инструменты».</p>
+                <p class="ff-help">Клик по скрытой клетке открывает её выбранному профилю. ПКМ перемещает сетку во время работы кисти, иначе закрывает клетку. Для массовых открытий используй прогресс-кисть в разделе «Инструменты».</p>
               {{else}}
                 <p class="ff-help">Исследуй сетку, открывая клетки. Результаты остаются в твоём личном прогрессе и синхронизируются с мастером.</p>
               {{/if}}
@@ -206,12 +207,14 @@
               </div>
               <div class="forge-generation-preview">
                 <div class="forge-preview-heading">
-                  <strong>Предпросмотр 100×100</strong>
+                  <strong>Предпросмотр на основной сетке</strong>
                   <span id="forge-preview-status">Подготовка образца…</span>
                 </div>
-                <canvas id="forge-generation-preview-canvas" width="300" height="300" aria-label="Предпросмотр паттерна генерации"></canvas>
-                <button id="forge-preview-refresh" type="button">Обновить предпросмотр</button>
-                <p class="forge-editor-help">Предпросмотр использует тот же seed, материал, цвета и параметры, что и будущая сетка.</p>
+                <div class="forge-preview-actions">
+                  <button id="forge-preview-refresh" class="ff-primary-button" type="button">Показать / обновить на сетке</button>
+                  <button id="forge-preview-hide" type="button">Скрыть предпросмотр</button>
+                </div>
+                <p class="forge-editor-help">Образец накладывается непосредственно на большую сетку слева. Камера, масштаб и перемещение остаются общими; скрытые данные не изменяются.</p>
               </div>
             </div>
                     </div>
@@ -243,7 +246,22 @@
                 <div class="ff-panel-scroll">
                   <section class="ff-card">
                     <div class="ff-card-heading"><div><h3>Профили и прогресс</h3><p>Управление открытиями участников мира</p></div><span class="ff-section-icon"><i class="fa-solid fa-users" aria-hidden="true"></i></span></div>
-                    <p class="ff-help">Выбранный профиль задаётся в верхней панели. Здесь можно передавать знания между участниками, не стирая уже изученное.</p>
+                    <p class="ff-help">Нажми на имя игрока, чтобы открыть его отдельное окно профиля с мастерством, назначенным инструментом и накопленной статистикой ковки.</p>
+                    <div class="forge-player-list">
+                      {{#each craftingUsers}}
+                        <button class="forge-player-row" type="button" data-ff-open-profile="{{id}}">
+                          <span class="forge-player-avatar">{{initial}}</span>
+                          <span class="forge-player-meta">
+                            <strong>{{label}}</strong>
+                            <small>Мастерство {{mastery}} · {{toolName}}</small>
+                            <span class="forge-player-substats">{{totalCrafts}} ковок · {{openedCells}} открытых клеток</span>
+                          </span>
+                          <span class="forge-player-open">Профиль <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></span>
+                        </button>
+                      {{else}}
+                        <p class="ff-help">В мире пока нет профилей игроков.</p>
+                      {{/each}}
+                    </div>
                     <section class="forge-progress-copy">
             <strong>Копирование прогресса между профилями</strong>
             <label>Скопировать от
@@ -307,10 +325,23 @@
             </div>
             <p class="forge-editor-help">Кисть цвета меняет скрытый рисунок GM. Кисть прогресса и одиночный клик используют общий режим «Открытия от GM»: только профили GM либо все профили GM и игроков. Правая кнопка мыши закрывает клетку в том же режиме.</p>
                   </section>
-                  <section class="ff-card ff-card-compact">
-                    <div class="ff-card-heading"><div><h3>Кузнечные инструменты</h3><p>Будущая система форм воздействия</p></div><span class="ff-planned-tag">Планируется</span></div>
-                    <p class="ff-help">Редактор форм инструмента будет задавать геометрию раскрываемой области. Мастерство кузнеца отдельно определит площадь/количество клеток.</p>
-                    <div class="ff-future-grid"><span>Молот</span><span>Зубило</span><span>Клещи</span><span>Специальные формы</span></div>
+                  <section class="ff-card">
+                    <div class="ff-card-heading"><div><h3>Библиотека кузнечных инструментов</h3><p>Форма определяет геометрию, мастерство — площадь воздействия</p></div><span class="ff-section-icon"><i class="fa-solid fa-hammer" aria-hidden="true"></i></span></div>
+                    <label class="ff-context-field">Выбранный инструмент
+                      <select id="forge-custom-tool-select"></select>
+                    </label>
+                    <div class="forge-custom-tool-form">
+                      <label>Название <input id="forge-custom-tool-name" type="text" maxlength="64"></label>
+                      <label>Описание <input id="forge-custom-tool-description" type="text" maxlength="160" placeholder="Например: узкий клиновидный удар"></label>
+                    </div>
+                    <div class="forge-tool-pattern-heading"><strong>Форма удара · редактор 9×9</strong><span>Центр отмечен золотым квадратом. Нажимай клетки, чтобы добавить или убрать их из формы.</span></div>
+                    <div id="forge-custom-tool-pattern" class="forge-tool-pattern-grid" role="group" aria-label="Матрица формы кузнечного инструмента"></div>
+                    <div class="forge-custom-tool-actions">
+                      <button id="forge-custom-tool-create" type="button">＋ Создать инструмент</button>
+                      <button id="forge-custom-tool-save" class="ff-primary-button" type="button">Сохранить форму</button>
+                      <button id="forge-custom-tool-delete" type="button" hidden>Удалить инструмент</button>
+                    </div>
+                    <p class="ff-help">Инструмент хранит собственную матрицу смещений. В профиле игрока GM назначает инструмент и уровень мастерства. Мастерство масштабирует размер воздействия, но не подменяет форму инструмента.</p>
                   </section>
                 </div>
               </section>
