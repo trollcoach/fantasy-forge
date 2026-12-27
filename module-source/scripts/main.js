@@ -11,7 +11,19 @@ const GRID_SIZE = 100;
 const GRID_CELLS = GRID_SIZE * GRID_SIZE;
 const PRIVATE_SCHEMA_VERSION = 5;
 const PATTERN_LIBRARY_KEY = "gmPatternLibrary";
+const CRAFTING_DATA_KEY = "craftingProfilesAndTools";
+const QUERY_CRAFT_EVENT = `${MODULE_ID}.recordCraftingEvent`;
 const MAX_COLOR_COUNT = GRID_CELLS;
+const MAX_CRAFTING_HISTORY = 30;
+const MAX_CUSTOM_TOOLS = 100;
+const TOOL_PATTERN_RADIUS = 4;
+const DEFAULT_FORGE_TOOL = {
+  id: "standard-hammer",
+  name: "Стандартный молот",
+  description: "Базовый симметричный удар",
+  builtin: true,
+  pattern: [[0,0],[-1,0],[1,0],[0,-1],[0,1]]
+};
 const PALETTE_PAGE_SIZE = 64;
 const DEFAULT_COLOR_LABEL = "Цвет";
 const MAX_PATTERN_LIBRARY_STORAGE_BYTES = 4 * 1024 * 1024;
@@ -1193,6 +1205,214 @@ function getProgressScopeUserIds(scope) {
     : users.filter(user => user.isGM);
   return [...new Set(selected.map(user => normalizeUserId(user.id)).filter(Boolean))];
 }
+
+function normalizeToolPattern(rawPattern) {
+  const points = [];
+  const seen = new Set();
+  const input = Array.isArray(rawPattern) ? rawPattern : DEFAULT_FORGE_TOOL.pattern;
+  for (const raw of input) {
+    let x, y;
+    if (Array.isArray(raw)) [x, y] = raw;
+    else if (isPlainObject(raw)) { x = raw.x; y = raw.y; }
+    else continue;
+    x = Number(x); y = Number(y);
+    if (!Number.isInteger(x) || !Number.isInteger(y) ||
+        Math.abs(x) > TOOL_PATTERN_RADIUS || Math.abs(y) > TOOL_PATTERN_RADIUS) continue;
+    const key = x + "," + y;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    points.push([x, y]);
+    if (points.length >= (TOOL_PATTERN_RADIUS * 2 + 1) ** 2) break;
+  }
+  if (!seen.has("0,0")) points.unshift([0, 0]);
+  return points.slice(0, (TOOL_PATTERN_RADIUS * 2 + 1) ** 2);
+}
+
+function normalizeForgeTools(rawTools) {
+  const input = Array.isArray(rawTools) ? rawTools : [];
+  const tools = [ { ...DEFAULT_FORGE_TOOL, pattern: normalizeToolPattern(DEFAULT_FORGE_TOOL.pattern) } ];
+  const ids = new Set([DEFAULT_FORGE_TOOL.id]);
+  for (const raw of input) {
+    if (!isPlainObject(raw) || tools.length >= MAX_CUSTOM_TOOLS + 1) continue;
+    const id = String(raw.id ?? "").trim().slice(0, 64);
+    const name = String(raw.name ?? "").replace(/\s+/g, " ").trim().slice(0, 64);
+    if (!id || id === DEFAULT_FORGE_TOOL.id || ids.has(id) || !name) continue;
+    ids.add(id);
+    tools.push({
+      id, name,
+      description: String(raw.description ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
+      builtin: false,
+      pattern: normalizeToolPattern(raw.pattern),
+      updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0
+    });
+  }
+  return tools;
+}
+
+function normalizeForgeStats(rawStats) {
+  const raw = isPlainObject(rawStats) ? rawStats : {};
+  const count = value => Math.max(0, Math.min(1_000_000_000,
+    Math.floor(Number.isFinite(Number(value)) ? Number(value) : 0)));
+  const normalizeCounts = (source, allowedKeys) => {
+    const result = {};
+    if (!isPlainObject(source)) return result;
+    for (const key of allowedKeys) {
+      const value = count(source[key]);
+      if (value) result[key] = value;
+    }
+    return result;
+  };
+  const qualityKeys = ["ordinary", "good", "excellent", "masterwork", "legendary"];
+  const recent = Array.isArray(raw.recentEvents) ? raw.recentEvents.slice(-MAX_CRAFTING_HISTORY).map(event => ({
+    id: String(event?.id ?? "").slice(0, 80),
+    at: String(event?.at ?? "").slice(0, 40),
+    materialId: getMaterial(event?.materialId)?.id || "",
+    itemType: isValidItemType(event?.itemType) ? event.itemType : "",
+    outcome: event?.outcome === "success" ? "success" : "failure",
+    quality: qualityKeys.includes(event?.quality) ? event.quality : "",
+    toolId: String(event?.toolId ?? "").slice(0, 64),
+    durationMs: count(event?.durationMs)
+  })) : [];
+  return {
+    totalCrafts: count(raw.totalCrafts),
+    successes: count(raw.successes),
+    failures: count(raw.failures),
+    byMaterial: normalizeCounts(raw.byMaterial, MATERIALS.map(item => item.id)),
+    byItem: normalizeCounts(raw.byItem, ITEMS.map(item => item.id)),
+    byQuality: normalizeCounts(raw.byQuality, qualityKeys),
+    totalDurationMs: count(raw.totalDurationMs),
+    lastCraftAt: typeof raw.lastCraftAt === "string" ? raw.lastCraftAt.slice(0, 40) : "",
+    recentEvents: recent
+  };
+}
+
+function normalizeForgeCraftingData(rawData) {
+  const raw = isPlainObject(rawData) ? rawData : {};
+  const profiles = {};
+  if (isPlainObject(raw.profiles)) {
+    for (const [rawId, rawProfile] of Object.entries(raw.profiles)) {
+      const userId = normalizeUserId(rawId);
+      if (!userId || !isPlainObject(rawProfile)) continue;
+      profiles[userId] = {
+        mastery: Math.round(clampNumber(rawProfile.mastery, 1, 1, 10, 1)),
+        toolId: String(rawProfile.toolId ?? DEFAULT_FORGE_TOOL.id).slice(0, 64),
+        stats: normalizeForgeStats(rawProfile.stats)
+      };
+    }
+  }
+  const tools = normalizeForgeTools(raw.tools);
+  const toolIds = new Set(tools.map(tool => tool.id));
+  for (const profile of Object.values(profiles)) {
+    if (!toolIds.has(profile.toolId)) profile.toolId = DEFAULT_FORGE_TOOL.id;
+  }
+  return { schemaVersion: 1, tools, profiles };
+}
+
+function getForgeCraftingProfile(rawData, userId) {
+  const data = normalizeForgeCraftingData(rawData);
+  const id = normalizeUserId(userId);
+  if (!id) return { mastery: 1, toolId: DEFAULT_FORGE_TOOL.id, stats: normalizeForgeStats(null) };
+  return data.profiles[id] ?? {
+    mastery: 1, toolId: DEFAULT_FORGE_TOOL.id, stats: normalizeForgeStats(null)
+  };
+}
+
+function scaleForgeToolPattern(rawPattern, mastery = 1) {
+  const points = normalizeToolPattern(rawPattern);
+  const level = Math.round(clampNumber(mastery, 1, 1, 10, 1));
+  const scale = 1 + (level - 1) * 0.22;
+  const output = new Set();
+  for (const [x, y] of points) {
+    const cx = Math.round(x * scale), cy = Math.round(y * scale);
+    const spread = Math.max(0, Math.floor((scale - 1) / 2));
+    for (let dy = -spread; dy <= spread; dy++) {
+      for (let dx = -spread; dx <= spread; dx++) output.add((cx + dx) + "," + (cy + dy));
+    }
+  }
+  output.add("0,0");
+  return [...output].map(key => key.split(",").map(Number))
+    .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+}
+
+function buildForgeCraftingEvent(rawData, userId, rawEvent, now = new Date().toISOString()) {
+  const id = normalizeUserId(userId);
+  if (!id || !isPlainObject(rawEvent)) throw new Error("Некорректный профиль или событие ковки.");
+  const data = normalizeForgeCraftingData(rawData);
+  const profile = data.profiles[id] ?? {
+    mastery: 1, toolId: DEFAULT_FORGE_TOOL.id, stats: normalizeForgeStats(null)
+  };
+  const stats = normalizeForgeStats(profile.stats);
+  const materialId = getMaterial(rawEvent.materialId)?.id || "";
+  const itemType = isValidItemType(rawEvent.itemType) ? rawEvent.itemType : "";
+  if (!materialId || !itemType) throw new Error("Для статистики ковки нужны корректные материал и изделие.");
+  const outcome = rawEvent.outcome === "success" ? "success" : "failure";
+  const qualityKeys = ["ordinary", "good", "excellent", "masterwork", "legendary"];
+  const quality = qualityKeys.includes(rawEvent.quality) ? rawEvent.quality : "";
+  const durationMs = Math.max(0, Math.min(86_400_000, Math.floor(Number(rawEvent.durationMs) || 0)));
+  const tools = data.tools;
+  const toolId = tools.some(tool => tool.id === rawEvent.toolId) ? rawEvent.toolId : profile.toolId;
+  const event = {
+    id: String(rawEvent.id ?? "craft-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8)).slice(0, 80),
+    at: String(now).slice(0, 40),
+    materialId, itemType, outcome, quality, toolId, durationMs
+  };
+  stats.totalCrafts += 1;
+  if (outcome === "success") stats.successes += 1;
+  else stats.failures += 1;
+  stats.byMaterial[materialId] = (stats.byMaterial[materialId] || 0) + 1;
+  stats.byItem[itemType] = (stats.byItem[itemType] || 0) + 1;
+  if (quality) stats.byQuality[quality] = (stats.byQuality[quality] || 0) + 1;
+  stats.totalDurationMs += durationMs;
+  stats.lastCraftAt = event.at;
+  stats.recentEvents.push(event);
+  stats.recentEvents = stats.recentEvents.slice(-MAX_CRAFTING_HISTORY);
+  data.profiles[id] = { ...profile, stats };
+  return { data: normalizeForgeCraftingData(data), event };
+}
+
+function getForgeCraftingData() {
+  try { return normalizeForgeCraftingData(game.settings.get(MODULE_ID, CRAFTING_DATA_KEY)); }
+  catch (_) { return normalizeForgeCraftingData(null); }
+}
+
+async function persistForgeCraftingEvent(userId, event) {
+  assertCurrentAuthority();
+  const target = game.users?.get(normalizeUserId(userId));
+  if (!target || target.isBanned) throw new Error("Профиль кузнеца недоступен.");
+  const result = buildForgeCraftingEvent(getForgeCraftingData(), target.id, event);
+  await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, result.data);
+  recordForgeDiagnostic("crafting_event_recorded", {
+    userId: target.id, eventId: result.event.id, materialId: result.event.materialId,
+    itemType: result.event.itemType, outcome: result.event.outcome, toolId: result.event.toolId
+  });
+  return getForgeCraftingProfile(result.data, target.id);
+}
+
+async function recordForgeCraftingEvent(event) {
+  const payload = isPlainObject(event) ? { ...event } : {};
+  if (isCurrentAuthority()) return persistForgeCraftingEvent(game.user.id, payload);
+  const gm = getActiveGM();
+  if (!gm?.active || typeof gm.query !== "function") throw new Error("Нет активного GM для сохранения статистики ковки.");
+  return gm.query(QUERY_CRAFT_EVENT, payload, { timeout: 15000 });
+}
+
+async function updateForgeCraftingProfile(userId, changes) {
+  assertCurrentAuthority();
+  const id = normalizeUserId(userId);
+  const user = game.users?.get(id);
+  if (!user || user.isBanned || !isPlainObject(changes)) throw new Error("Невозможно изменить профиль кузнеца.");
+  const data = getForgeCraftingData();
+  const previous = getForgeCraftingProfile(data, id);
+  const next = {
+    ...previous,
+    mastery: Math.round(clampNumber(changes.mastery, previous.mastery, 1, 10, 1)),
+    toolId: data.tools.some(tool => tool.id === changes.toolId) ? changes.toolId : previous.toolId
+  };
+  data.profiles[id] = next;
+  await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+  recordForgeDiagnostic("crafting_profile_updated", { userId: id, mastery: next.mastery, toolId: next.toolId });
+  return next;
+}
 function getStoredPublicState(userId = game.user?.id, privateMap = privateGridCache) {
   return buildUserProgressView(privateMap, userId);
 }
@@ -1481,7 +1701,8 @@ async function copyUserProgressAndSave(sourceUserId, targetUserId, materialId = 
 }
 
 function registerQueries() {
-  if (CONFIG.queries[QUERY_STATE] || CONFIG.queries[QUERY_REVEAL] || CONFIG.queries[QUERY_DIAGNOSTICS]) {
+  if (CONFIG.queries[QUERY_STATE] || CONFIG.queries[QUERY_REVEAL] ||
+      CONFIG.queries[QUERY_DIAGNOSTICS] || CONFIG.queries[QUERY_CRAFT_EVENT]) {
     console.error("[Fantasy Forge] Query name already registered; refusing to overwrite.");
     return;
   }
@@ -1500,6 +1721,11 @@ function registerQueries() {
     const requester = assertValidRequester(resolveQuerySender(queryOptions, querySender));
     if (!requester.isGM) throw new Error("Диагностические логи клиентов доступны только GM.");
     return buildDiagnosticsBundle(null, { maxEntries: DIAGNOSTICS_REMOTE_MAX_ENTRIES });
+  };
+  CONFIG.queries[QUERY_CRAFT_EVENT] = async (payload, queryOptions, querySender) => {
+    assertCurrentAuthority();
+    const requester = assertValidRequester(resolveQuerySender(queryOptions, querySender));
+    return persistForgeCraftingEvent(requester.id, payload);
   };
 }
 
@@ -1526,6 +1752,10 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, PATTERN_LIBRARY_KEY, {
     name: "Библиотека паттернов GM", scope: "client", config: false,
     type: Array, default: []
+  });
+  game.settings.register(MODULE_ID, CRAFTING_DATA_KEY, {
+    name: "Профили кузнецов и инструменты", scope: "world", config: false,
+    type: Object, default: { schemaVersion: 1, tools: [], profiles: {} }
   });
   game.settings.register(MODULE_ID, MAP_KEY, {
     name: "Приватная карта GM", scope: "client", config: false, type: Object,
@@ -4133,7 +4363,20 @@ window.FantasyForge = {
     resetUserProgressForMaterial, migrateLegacySharedProgress, buildUserProgressView,
     replaceMaterialGrid, sameMaterialGridDefinition, rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
-    buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange
+    buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange,
+    normalizeToolPattern, normalizeForgeTools, normalizeForgeStats, normalizeForgeCraftingData,
+    getForgeCraftingProfile, scaleForgeToolPattern, buildForgeCraftingEvent
+  },
+  crafting: {
+    recordEvent: recordForgeCraftingEvent,
+    getData: getForgeCraftingData,
+    getProfile: userId => getForgeCraftingProfile(getForgeCraftingData(), userId),
+    scaleToolPattern: (toolId, mastery) => {
+      const data = getForgeCraftingData();
+      const tool = data.tools.find(entry => entry.id === toolId) || data.tools[0];
+      return scaleForgeToolPattern(tool.pattern, mastery);
+    },
+    setProfile: updateForgeCraftingProfile
   },
   ui: {
     themes: [...UI_THEMES],
