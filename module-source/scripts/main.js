@@ -3917,8 +3917,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.setAttribute?.("aria-hidden", String(!visible));
     const board = this.element?.querySelector?.("#forge-grid-canvas");
     const image = this.element?.querySelector?.("#ff-grid-image");
-    if (board) board.style.opacity = visible ? "0" : "1";
-    if (image) image.style.opacity = visible ? "0" : "1";
+    if (board?.style) board.style.opacity = visible ? "0" : "1";
+    if (image?.style) image.style.opacity = visible ? "0" : "1";
     if (!board || !visible) return;
     const width = board.clientWidth || 700;
     const height = board.clientHeight || 650;
