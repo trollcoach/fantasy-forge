@@ -1015,39 +1015,54 @@ function assertValidRequester(user) {
   }
   return user;
 }
-function getStoredPublicState() {
-  return sanitizePublicState(game.settings.get(MODULE_ID, STATE_KEY));
+function getWorldUserIds() {
+  const users = game.users?.contents
+    ? Array.from(game.users.contents)
+    : game.users ? Array.from(game.users) : [];
+  return users.filter(user => user && !user.isBanned).map(user => user.id).filter(Boolean);
+}
+function getStoredPublicState(userId = game.user?.id, privateMap = privateGridCache) {
+  return buildUserProgressView(privateMap, userId);
 }
 
 async function ensurePrivateGrid() {
   assertCurrentAuthority();
-  if (privateGridCache?.seed) return privateGridCache;
+  if (privateGridCache?.seed && privateGridCache.progressSchemaVersion >= 1) return privateGridCache;
   if (privateGridPromise) return privateGridPromise;
 
   privateGridPromise = (async () => {
     const rawMap = game.settings.get(MODULE_ID, MAP_KEY);
     const savedSeed = normalizeSeed(game.settings.get(MODULE_ID, SEED_KEY));
     const mapSeed = normalizeSeed(rawMap?.seed);
-    const publicState = getStoredPublicState();
-    const publicHasReveals = countOpenedCells(publicState) > 0;
-    const hasLegacyMap = isPlainObject(rawMap?.cellsByMaterial);
-    const hasCompactMap = isPlainObject(rawMap?.overridesByMaterial);
+    const legacyWorldState = game.settings.get(MODULE_ID, STATE_KEY);
+    const legacyPublic = sanitizePublicState(legacyWorldState);
+    const legacyHasReveals = countOpenedCells(legacyPublic) > 0;
+    const privateHasProgress = Object.keys(normalizeProgressByUser(rawMap?.progressByUser)).length > 0;
 
-    // Never invent a replacement hidden grid when public discoveries exist but
-    // this active GM client has lost the private seed.
-    if (!mapSeed && !savedSeed && publicHasReveals) {
+    // Never invent a replacement hidden grid when prior discoveries or player
+    // progress exist but the current GM client has lost its private map seed.
+    if (!mapSeed && !savedSeed && (legacyHasReveals || privateHasProgress)) {
       throw new Error(
         "Приватная карта кузницы не найдена на этом клиенте GM. " +
-        "Скрытые клетки не будут пересозданы, чтобы не смешивать старую и новую сетки."
+        "Скрытая сетка и прогресс игроков не будут пересозданы автоматически."
       );
     }
 
     const seed = mapSeed || savedSeed || normalizeSeed(makeSeed());
-    const migrated = normalizePrivateMap(rawMap, seed);
+    let migrated = normalizePrivateMap(rawMap, seed);
+    migrated = migrateLegacySharedProgress(migrated, legacyWorldState, getWorldUserIds());
     if (JSON.stringify(rawMap ?? {}) !== JSON.stringify(migrated)) {
       await game.settings.set(MODULE_ID, MAP_KEY, migrated);
     }
     if (savedSeed !== seed) await game.settings.set(MODULE_ID, SEED_KEY, seed);
+
+    // The old world-scoped setting contained the formerly shared discoveries.
+    // Once copied into the GM-private map, clear the public payload and retain
+    // only a revision marker so other clients cannot inspect another player's progress.
+    const compactWorldState = { schemaVersion: 3, revision: migrated.progressRevision };
+    if (JSON.stringify(legacyWorldState ?? {}) !== JSON.stringify(compactWorldState)) {
+      await game.settings.set(MODULE_ID, STATE_KEY, compactWorldState);
+    }
     privateGridCache = migrated;
     return privateGridCache;
   })();
@@ -1062,7 +1077,10 @@ async function requestPublicStateFromGM() {
 }
 async function refreshPublicState() {
   if (isCurrentAuthority()) {
-    const state = getStoredPublicState();
+    const map = await ensurePrivateGrid();
+    const app = Object.values(ui.windows ?? {}).find(entry => entry instanceof ForgeGridApp);
+    const viewedUserId = app?._viewUserId || game.user.id;
+    const state = getStoredPublicState(viewedUserId, map);
     ForgeGridApp.updateSharedState(state);
     return state;
   }
@@ -1084,48 +1102,93 @@ function schedulePublicStateRefresh() {
   }, 180);
 }
 function broadcastGridChanged() {
-  // Socket carries only an invalidation notice; state always comes from active GM.
+  // Socket carries only an invalidation notice; every client asks the active GM
+  // for its own profile, never for the complete set of users' discoveries.
   game.socket?.emit(SOCKET, { type: "grid-updated" });
 }
 
-async function revealCellNow(payload, requester) {
+async function updateUserProgressNow(payload, requester) {
   assertCurrentAuthority();
   const user = assertValidRequester(requester);
-  if (!isPlainObject(payload)) throw new Error("Некорректный запрос раскрытия клетки.");
+  if (!isPlainObject(payload)) throw new Error("Некорректный запрос прогресса игрока.");
 
   const x = Number(payload.x), y = Number(payload.y);
   const materialId = getMaterial(payload.material)?.id;
+  const action = payload.action === "close" ? "close" : "open";
   if (!materialId || !Number.isInteger(x) || !Number.isInteger(y) ||
       x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) {
     throw new Error("Координаты клетки или материал недопустимы.");
   }
+  if (!user.isGM && action !== "open") throw new Error("Игрок может только открывать клетки своего прогресса.");
 
-  const state = getStoredPublicState();
-  const key = `${x},${y}`;
-  // Idempotency is enforced on the authority, even for stale/rapid client requests.
-  if (isCellAlreadyOpened(state, materialId, x, y)) return state;
+  // A player's identity always comes from Foundry's authenticated query sender.
+  // Only an authenticated GM may select another user's profile.
+  const targetUserId = user.isGM ? normalizeUserId(payload.userId) || user.id : user.id;
+  const target = game.users?.get(targetUserId);
+  if (!target || target.isBanned) throw new Error("Выбранный профиль игрока недоступен.");
 
   const privateMap = await ensurePrivateGrid();
-  const cell = getCellFromPrivateMap(privateMap, materialId, x, y);
-  if (!cell) throw new Error("Не удалось получить результат клетки.");
+  const index = y * GRID_SIZE + x;
+  const result = setUserProgressCells(privateMap, targetUserId, materialId, [index], action);
+  if (!result.changed) return buildUserProgressView(privateMap, targetUserId);
 
-  state.openedByMaterial[materialId][key] = cell;
-  state.revision += 1;
-  await game.settings.set(MODULE_ID, STATE_KEY, state);
-  ForgeGridApp.updateSharedState(state);
+  await game.settings.set(MODULE_ID, MAP_KEY, result.map);
+  privateGridCache = result.map;
+  const view = buildUserProgressView(privateGridCache, targetUserId);
+  ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
 
   console.debug(
-    `[Fantasy Forge] Cell revealed: ${materialId} (${x}, ${y}); requester=${user.id}; revision=${state.revision}`
+    "[Fantasy Forge] Cell " + action + ": " + materialId + " (" + x + ", " + y +
+    "); requester=" + user.id + "; target=" + targetUserId +
+    "; revision=" + privateGridCache.progressRevision
   );
-  return state;
+  return view;
+}
+function enqueueProgressOperation(operation) {
+  const task = revealQueue.then(operation);
+  revealQueue = task.catch(error => {
+    console.warn("[Fantasy Forge] Progress operation rejected.", error);
+  });
+  return task;
 }
 function enqueueReveal(payload, requester) {
-  const operation = revealQueue.then(() => revealCellNow(payload, requester));
-  revealQueue = operation.catch(error => {
-    console.warn("[Fantasy Forge] Reveal request rejected.", error);
-  });
-  return operation;
+  return enqueueProgressOperation(() => updateUserProgressNow({ ...payload, action: "open" }, requester));
+}
+function enqueueProgressCellChange(payload, requester) {
+  return enqueueProgressOperation(() => updateUserProgressNow(payload, requester));
+}
+async function saveUserProgressCells(userId, materialId, indices, action = "open") {
+  assertCurrentAuthority();
+  const targetId = normalizeUserId(userId);
+  const target = game.users?.get(targetId);
+  if (!target || target.isBanned) throw new Error("Выбранный профиль игрока недоступен.");
+  const privateMap = await ensurePrivateGrid();
+  const result = setUserProgressCells(privateMap, targetId, materialId, indices, action);
+  if (!result.changed) return buildUserProgressView(privateMap, targetId);
+  await game.settings.set(MODULE_ID, MAP_KEY, result.map);
+  privateGridCache = result.map;
+  const view = buildUserProgressView(privateGridCache, targetId);
+  ForgeGridApp.updateSharedState(view);
+  broadcastGridChanged();
+  return view;
+}
+async function copyUserProgressAndSave(sourceUserId, targetUserId) {
+  assertCurrentAuthority();
+  const source = game.users?.get(normalizeUserId(sourceUserId));
+  const target = game.users?.get(normalizeUserId(targetUserId));
+  if (!source || !target || source.isGM || target.isGM || source.isBanned || target.isBanned) {
+    throw new Error("Копировать прогресс можно только между существующими игроками.");
+  }
+  const privateMap = await ensurePrivateGrid();
+  const result = copyUserProgress(privateMap, source.id, target.id);
+  if (!result.changed) return buildUserProgressView(privateMap, target.id);
+  await game.settings.set(MODULE_ID, MAP_KEY, result.map);
+  privateGridCache = result.map;
+  const view = buildUserProgressView(privateGridCache, target.id);
+  ForgeGridApp.updateSharedState(view);
+  broadcastGridChanged();
+  return view;
 }
 
 function registerQueries() {
@@ -1135,8 +1198,9 @@ function registerQueries() {
   }
   CONFIG.queries[QUERY_STATE] = async (_payload, queryOptions, querySender) => {
     assertCurrentAuthority();
-    assertValidRequester(resolveQuerySender(queryOptions, querySender));
-    return getStoredPublicState();
+    const requester = assertValidRequester(resolveQuerySender(queryOptions, querySender));
+    const privateMap = await ensurePrivateGrid();
+    return buildUserProgressView(privateMap, requester.id);
   };
   CONFIG.queries[QUERY_REVEAL] = async (payload, queryOptions, querySender) => {
     assertCurrentAuthority();
@@ -1148,7 +1212,7 @@ function registerQueries() {
 Hooks.once("init", () => {
   game.settings.register(MODULE_ID, STATE_KEY, {
     name: "Публичные раскрытые клетки", scope: "world", config: false,
-    type: Object, default: { schemaVersion: 2, revision: 0, openedByMaterial: {} }
+    type: Object, default: { schemaVersion: 3, revision: 0 }
   });
   game.settings.register(MODULE_ID, SEED_KEY, {
     name: "Секретный seed (GM)", scope: "client", config: false, type: String, default: ""
@@ -1159,7 +1223,7 @@ Hooks.once("init", () => {
   });
   game.settings.register(MODULE_ID, MAP_KEY, {
     name: "Приватная карта GM", scope: "client", config: false, type: Object,
-    default: { schemaVersion: PRIVATE_SCHEMA_VERSION, seed: "", overridesByMaterial: {} }
+    default: { schemaVersion: PRIVATE_SCHEMA_VERSION, seed: "", overridesByMaterial: {}, progressSchemaVersion: 1, progressByUser: {} }
   });
   game.settings.registerMenu(MODULE_ID, "openForge", {
     name: "Кузница", label: "Открыть кузницу",
