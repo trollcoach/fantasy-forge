@@ -2174,7 +2174,7 @@ test("constructor preview is hosted on the main scene canvas and tool/player pro
   assert.match(template, /id="forge-preview-hide"/);
   assert.match(template, /id="forge-custom-tool-pattern"/);
   assert.match(template, /data-ff-open-profile/);
-  assert.match(source, /new ForgePlayerProfileApp\(userId\)/);
+  assert.match(source, /new ForgePlayerProfileApp\(userId,\s*\{/);
   assert.match(source, /_syncGenerationPreview\(\)/);
   assert.match(source, /_generationPreviewTabActive/);
   assert.match(source, /renderCustomToolEditor\(toolSelect\.value, true\)/);
