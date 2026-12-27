@@ -12,6 +12,10 @@ const template = fs.readFileSync(
   path.join(__dirname, "../module-source/templates/grid.hbs"),
   "utf8"
 );
+const profileTemplate = fs.readFileSync(
+  path.join(__dirname, "../module-source/templates/profile.hbs"),
+  "utf8"
+);
 const css = fs.readFileSync(
   path.join(__dirname, "../module-source/styles/forge.css"),
   "utf8"
@@ -1956,6 +1960,8 @@ test("crafting event aggregation counts outcome, material, item, quality, durati
   assert.equal(profile.stats.failures, 12);
   assert.equal(profile.stats.byMaterial.iron + profile.stats.byMaterial.steel, 35);
   assert.equal(profile.stats.byItem.sword, 35);
+  assert.equal(profile.stats.byTool["standard-hammer"], 35);
+  assert.equal(profile.stats.recentEvents[0].toolName, "Стандартный молот");
   assert.equal(profile.stats.totalDurationMs, 52500);
   assert.equal(profile.stats.recentEvents.length, 30);
   assert.equal(profile.stats.recentEvents[0].id, "craft-5");
@@ -2104,6 +2110,7 @@ test("constructor preview is hosted on the main scene canvas and tool/player pro
   assert.match(source, /new ForgePlayerProfileApp\(userId\)/);
   assert.match(source, /_syncGenerationPreview\(\)/);
   assert.match(source, /_generationPreviewTabActive/);
+  assert.match(source, /renderCustomToolEditor\(toolSelect\.value, true\)/);
   assert.match(source, /data-ff-material|_syncMaterialAccent/);
   assert.match(css, /forge-generation-preview-layer/);
   assert.match(css, /forge-player-row/);
@@ -2115,7 +2122,13 @@ test("crafting statistics and custom tool profile window expose a stable public 
   assert.match(source, /recordEvent: recordForgeCraftingEvent/);
   assert.match(source, /getProfile: userId => getForgeCraftingProfile/);
   assert.match(source, /scaleToolPattern:/);
+  assert.match(source, /getToolFootprint:/);
   assert.match(source, /class ForgePlayerProfileApp/);
+  assert.match(profileTemplate, /Профиль кузнеца/);
+  assert.match(profileTemplate, /forge-profile-mastery/);
+  assert.match(profileTemplate, /forge-profile-tool/);
+  assert.match(profileTemplate, /toolStats/);
+  assert.match(profileTemplate, /recentEvents/);
   assert.match(source, /forge-profile-save/);
   assert.match(source, /QUERY_CRAFT_EVENT/);
   assert.match(source, /scope: "world", config: false,[\s\S]*?type: Object, default: \{ schemaVersion: 1, tools: \[\], profiles: \{\} \}/);
