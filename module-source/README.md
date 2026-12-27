@@ -2,6 +2,19 @@
 
 Current package target: Foundry VTT 14.371.
 
+## v0.4.0 — crafting profiles, tools and live preview
+
+- Right-click + drag pans the main grid while either GM brush is active; pointer capture prevents accidental cell edits, and right-click still closes cells when no brush is selected.
+- Active brush, full-private-grid and action controls expose pressed state and a strong material-specific accent (iron, steel, silver, mithril).
+- Constructor preview is rendered as a camera-aligned overlay on the primary 100×100 grid, not as a separate thumbnail hidden in the scrolling sidebar.
+- Added a persistent world-scoped crafting profile store. Each player profile records mastery, assigned tool, total crafts, success/failure counts, per-material/per-item/per-quality aggregates, total duration and the latest 30 events.
+- Added a separate ApplicationV2 player profile window, launched from the GM Players tab. Only the active GM can change mastery and assigned tools; players can inspect only their own profile.
+- Added a persistent custom tool editor with a 9×9 editable footprint matrix. Tool geometry is stored independently from mastery; the public crafting API scales the geometry by mastery without changing the configured base mask.
+- Added `window.FantasyForge.crafting.recordEvent(event)` for the future crafting flow and helpers to read profiles and resolve a player's tool footprint. Player-originated events are sent to the active GM through a sender-authenticated Foundry query.
+- Expanded diagnostics to schema v4, up to 4,000 local entries / 1,200 remote entries and 1.5 MB. Export includes current brush/preview modes and profile/tool counts while retaining redaction and offline-client status.
+
+Crafting event contract: `{ materialId, itemType, outcome: "success" | "failure", quality?, toolId?, durationMs?, id? }`. Call this only once the real crafting action has a final outcome; preview, opening cells, and changing a profile do not count as a craft.
+
 ## v0.3.1 — workspace tab navigation hotfix
 
 - Route workspace tab clicks through the documented ApplicationV2 `changeTab(tab, group, {event, navElement})` API.
