@@ -1,18 +1,18 @@
-.fantasy-forge .window-content { padding:8px; overflow:hidden; }
-.forge-grid-shell { display:flex; flex-direction:column; gap:8px; height:100%; min-height:0; }
-.forge-grid-toolbar { display:flex; flex-direction:column; gap:6px; flex:0 0 auto; }
-.forge-grid-title,.forge-grid-nav { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
-.forge-grid-title span,.forge-grid-help { opacity:.75; font-size:.85em; }
-.forge-grid-nav button { min-width:32px; }
-#forge-zoom-value { min-width:48px; text-align:center; font-variant-numeric:tabular-nums; }
-.forge-grid-canvas-wrap { flex:1; min-height:0; min-width:0; display:flex; overflow:hidden; }
-#forge-grid-canvas { width:100%; height:100%; image-rendering:pixelated; cursor:grab; border:1px solid var(--color-border-light-2); touch-action:none; }
-#forge-grid-canvas:active { cursor:grabbing; }
-.forge-grid-selection { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:6px 8px; border:1px solid var(--color-border-light-2); border-radius:5px; }
-.forge-grid-selection label { display:flex; align-items:center; gap:7px; font-weight:600; }
-.forge-grid-selection select { min-width:125px; }
-#forge-selection-summary { opacity:.85; margin-left:auto; }
-.forge-gm-progress-view {
+.fantasy-forge .window-content{ padding:8px; overflow:hidden; }
+.fantasy-forge .forge-grid-shell{ display:flex; flex-direction:column; gap:8px; height:100%; min-height:0; }
+.fantasy-forge .forge-grid-toolbar{ display:flex; flex-direction:column; gap:6px; flex:0 0 auto; }
+.fantasy-forge .forge-grid-title, .fantasy-forge .forge-grid-nav{ display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+.fantasy-forge .forge-grid-title span, .fantasy-forge .forge-grid-help{ opacity:.75; font-size:.85em; }
+.fantasy-forge .forge-grid-nav button{ min-width:32px; }
+.fantasy-forge #forge-zoom-value{ min-width:48px; text-align:center; font-variant-numeric:tabular-nums; }
+.fantasy-forge .forge-grid-canvas-wrap{ flex:1; min-height:0; min-width:0; display:flex; overflow:hidden; }
+.fantasy-forge #forge-grid-canvas{ width:100%; height:100%; image-rendering:pixelated; cursor:grab; border:1px solid var(--color-border-light-2); touch-action:none; }
+.fantasy-forge #forge-grid-canvas:active{ cursor:grabbing; }
+.fantasy-forge .forge-grid-selection{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:6px 8px; border:1px solid var(--color-border-light-2); border-radius:5px; }
+.fantasy-forge .forge-grid-selection label{ display:flex; align-items:center; gap:7px; font-weight:600; }
+.fantasy-forge .forge-grid-selection select{ min-width:125px; }
+.fantasy-forge #forge-selection-summary{ opacity:.85; margin-left:auto; }
+.fantasy-forge .forge-gm-progress-view{
   display:flex;
   align-items:center;
   flex-wrap:wrap;
@@ -21,14 +21,14 @@
   border:1px solid var(--color-border-light-2);
   border-radius:5px;
 }
-.forge-gm-progress-view label {
+.fantasy-forge .forge-gm-progress-view label{
   display:inline-flex;
   align-items:center;
   gap:7px;
   font-weight:600;
 }
-.forge-gm-progress-view select { min-width:180px; }
-.forge-progress-copy {
+.fantasy-forge .forge-gm-progress-view select{ min-width:180px; }
+.fantasy-forge .forge-progress-copy{
   display:grid;
   grid-template-columns:repeat(2,minmax(0,1fr));
   gap:8px;
@@ -38,9 +38,8 @@
   border:1px solid var(--color-border-light-2);
   border-radius:5px;
 }
-.forge-progress-copy > strong,
-.forge-progress-copy > p { grid-column:1 / -1; }
-.forge-progress-copy label {
+.fantasy-forge .forge-progress-copy > strong, .fantasy-forge .forge-progress-copy > p{ grid-column:1 / -1; }
+.fantasy-forge .forge-progress-copy label{
   display:flex;
   flex-direction:column;
   gap:4px;
@@ -48,30 +47,30 @@
   font-size:.86em;
   font-weight:600;
 }
-.forge-progress-copy select { width:100%; min-width:0; }
-.forge-gm-editor { display:flex; flex-direction:column; gap:7px; padding:8px; border:1px solid var(--color-border-light-2); border-radius:5px; }
-.forge-editor-seed,.forge-editor-cell { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
-.forge-editor-seed label,.forge-editor-cell label { display:flex; align-items:center; gap:5px; font-weight:600; }
-#forge-seed-input { min-width:180px; flex:1; }
-#forge-cell-result { min-width:180px; }
-#forge-cell-x,#forge-cell-y { width:65px; }
-.forge-editor-help { margin:0; opacity:.72; font-size:.82em; }
+.fantasy-forge .forge-progress-copy select{ width:100%; min-width:0; }
+.fantasy-forge .forge-gm-editor{ display:flex; flex-direction:column; gap:7px; padding:8px; border:1px solid var(--color-border-light-2); border-radius:5px; }
+.fantasy-forge .forge-editor-seed, .fantasy-forge .forge-editor-cell{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.fantasy-forge .forge-editor-seed label, .fantasy-forge .forge-editor-cell label{ display:flex; align-items:center; gap:5px; font-weight:600; }
+.fantasy-forge #forge-seed-input{ min-width:180px; flex:1; }
+.fantasy-forge #forge-cell-result{ min-width:180px; }
+.fantasy-forge #forge-cell-x, .fantasy-forge #forge-cell-y{ width:65px; }
+.fantasy-forge .forge-editor-help{ margin:0; opacity:.72; font-size:.82em; }
 
 
 /* Square, pixel-aligned 100×100 board */
-.forge-grid-canvas-wrap {
+.fantasy-forge .forge-grid-canvas-wrap{
   align-items: center;
   justify-content: center;
   position: relative;
 }
-#forge-grid-canvas {
+.fantasy-forge #forge-grid-canvas{
   display: block;
   min-width: 0;
   min-height: 0;
   box-sizing: border-box;
   image-rendering: auto;
 }
-.forge-reset-opened-option {
+.fantasy-forge .forge-reset-opened-option{
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -79,63 +78,62 @@
   font-weight: 600;
   color: var(--color-text-light-primary);
 }
-.forge-reset-opened-option input { margin: 0; }
+.fantasy-forge .forge-reset-opened-option input{ margin: 0; }
 
 
 /* GM generation studio */
-.forge-generation-studio {
+.fantasy-forge .forge-generation-studio{
   border: 1px solid var(--color-border-light-2);
   border-radius: 6px;
   padding: 7px 9px;
   background: rgba(0,0,0,.08);
 }
-.forge-generation-studio > summary {
+.fantasy-forge .forge-generation-studio > summary{
   cursor: pointer;
   font-weight: 700;
   padding: 2px 0 6px;
 }
-.forge-generation-layout {
+.fantasy-forge .forge-generation-layout{
   display: grid;
   grid-template-columns: minmax(250px, 1fr) minmax(220px, 290px);
   gap: 12px;
   align-items: start;
 }
-.forge-generation-controls {
+.fantasy-forge .forge-generation-controls{
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px 12px;
   align-items: end;
 }
-.forge-generation-field {
+.fantasy-forge .forge-generation-field{
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 3px 8px;
   min-width: 0;
   font-size: .88em;
 }
-.forge-generation-field > span { font-weight: 650; }
-.forge-generation-field select,
-.forge-generation-field input[type="range"] { grid-column: 1 / -1; width: 100%; }
-.forge-generation-field output {
+.fantasy-forge .forge-generation-field > span{ font-weight: 650; }
+.fantasy-forge .forge-generation-field select, .fantasy-forge .forge-generation-field input[type="range"]{ grid-column: 1 / -1; width: 100%; }
+.fantasy-forge .forge-generation-field output{
   grid-column: 2;
   grid-row: 1;
   opacity: .8;
   font-variant-numeric: tabular-nums;
 }
-.forge-generation-preview {
+.fantasy-forge .forge-generation-preview{
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
   min-width: 0;
 }
-.forge-preview-heading {
+.fantasy-forge .forge-preview-heading{
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-#forge-preview-status { opacity: .72; font-size: .78em; overflow-wrap: anywhere; }
-#forge-generation-preview-canvas {
+.fantasy-forge #forge-preview-status{ opacity: .72; font-size: .78em; overflow-wrap: anywhere; }
+.fantasy-forge #forge-generation-preview-canvas{
   display: block;
   width: min(100%, 280px);
   aspect-ratio: 1;
@@ -145,21 +143,21 @@
   border: 1px solid var(--color-border-light-2);
   image-rendering: pixelated;
 }
-#forge-preview-refresh { width: 100%; }
+.fantasy-forge #forge-preview-refresh{ width: 100%; }
 @media (max-width: 760px) {
-  .forge-generation-layout { grid-template-columns: 1fr; }
-  .forge-generation-preview { max-width: 300px; margin: 0 auto; width: 100%; }
+  .fantasy-forge .forge-generation-layout{ grid-template-columns: 1fr; }
+  .fantasy-forge .forge-generation-preview{ max-width: 300px; margin: 0 auto; width: 100%; }
 }
 
 
 /* GM controls expand in normal document flow; they never overlay the forge board. */
-.forge-gm-tools-toggle {
+.fantasy-forge .forge-gm-tools-toggle{
   width: 100%;
   text-align: left;
   font-weight: 700;
 }
-#forge-gm-tools-panel[hidden] { display: none !important; }
-#forge-gm-tools-panel {
+.fantasy-forge #forge-gm-tools-panel[hidden]{ display: none !important; }
+.fantasy-forge #forge-gm-tools-panel{
   position: static;
   max-height: min(48vh, 460px);
   overflow: auto;
@@ -169,60 +167,60 @@
   border-radius: 6px;
   background: rgba(0,0,0,.08);
 }
-.forge-palette-editor {
+.fantasy-forge .forge-palette-editor{
   grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
-.forge-palette-swatches {
+.fantasy-forge .forge-palette-swatches{
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
-.forge-palette-swatches label {
+.fantasy-forge .forge-palette-swatches label{
   display: flex;
   align-items: center;
   gap: 5px;
   font-size: .86em;
 }
-.forge-palette-swatches input[type="color"] {
+.fantasy-forge .forge-palette-swatches input[type="color"]{
   width: 38px;
   min-width: 38px;
   height: 28px;
   padding: 1px;
 }
-.forge-brush-tools {
+.fantasy-forge .forge-brush-tools{
   margin-top: 8px;
   border: 1px solid var(--color-border-light-2);
   border-radius: 5px;
   padding: 7px;
 }
-.forge-brush-tools > summary {
+.fantasy-forge .forge-brush-tools > summary{
   cursor: pointer;
   font-weight: 700;
   padding: 3px;
 }
-.forge-brush-controls {
+.fantasy-forge .forge-brush-controls{
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
   margin-top: 8px;
 }
-.forge-brush-controls label {
+.fantasy-forge .forge-brush-controls label{
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
-#forge-brush-size { width: 66px; }
+.fantasy-forge #forge-brush-size{ width: 66px; }
 @media (max-width: 760px) {
-  .forge-palette-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fantasy-forge .forge-palette-swatches{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 
 /* Dynamic GM color palette and named pattern library */
-.forge-palette-swatches {
+.fantasy-forge .forge-palette-swatches{
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: 6px 9px;
@@ -232,7 +230,7 @@
   border: 1px solid var(--color-border-light-2);
   border-radius: 5px;
 }
-.forge-palette-color {
+.fantasy-forge .forge-palette-color{
   min-width: 0;
   display: flex;
   align-items: center;
@@ -243,7 +241,7 @@
   border-radius: 4px;
   font-size: .82em;
 }
-.forge-palette-color-name {
+.fantasy-forge .forge-palette-color-name{
   flex:1 1 auto;
   min-width:0;
   width:100%;
@@ -251,31 +249,31 @@
   padding:2px 5px;
   font-size:.9em;
 }
-.forge-palette-color input[type="color"] {
+.fantasy-forge .forge-palette-color input[type="color"]{
   flex: 0 0 36px;
   width: 36px;
   height: 25px;
   padding: 1px;
 }
-.forge-pattern-library {
+.fantasy-forge .forge-pattern-library{
   margin-top: 8px;
   padding: 7px;
   border: 1px solid var(--color-border-light-2);
   border-radius: 5px;
 }
-.forge-pattern-library > summary {
+.fantasy-forge .forge-pattern-library > summary{
   cursor: pointer;
   font-weight: 700;
   padding: 3px;
 }
-.forge-pattern-library-controls {
+.fantasy-forge .forge-pattern-library-controls{
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   align-items: end;
   margin-top: 8px;
 }
-.forge-pattern-library-controls label {
+.fantasy-forge .forge-pattern-library-controls label{
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -283,18 +281,16 @@
   font-weight: 600;
   min-width: 0;
 }
-.forge-pattern-library-controls input,
-.forge-pattern-library-controls select { width: 100%; min-width: 0; }
-#forge-pattern-library-status { grid-column: 1 / -1; }
+.fantasy-forge .forge-pattern-library-controls input, .fantasy-forge .forge-pattern-library-controls select{ width: 100%; min-width: 0; }
+.fantasy-forge #forge-pattern-library-status{ grid-column: 1 / -1; }
 @media (max-width: 760px) {
-  .forge-pattern-library-controls,
-  .forge-progress-copy { grid-template-columns: 1fr; }
-  .forge-palette-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fantasy-forge .forge-pattern-library-controls, .fantasy-forge .forge-progress-copy{ grid-template-columns: 1fr; }
+  .fantasy-forge .forge-palette-swatches{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 
 /* Virtualized-by-page color palette: only 64 color inputs are mounted at once. */
-.forge-palette-pagination {
+.fantasy-forge .forge-palette-pagination{
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
@@ -302,35 +298,35 @@
   margin: 4px 0 7px;
   font-size: .84em;
 }
-.forge-palette-pagination label {
+.fantasy-forge .forge-palette-pagination label{
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
-#forge-palette-page-number {
+.fantasy-forge #forge-palette-page-number{
   width: 62px;
   min-width: 62px;
 }
-#forge-palette-page-range {
+.fantasy-forge #forge-palette-page-range{
   margin-left: auto;
   opacity: .75;
 }
-.forge-color-label-field input {
+.fantasy-forge .forge-color-label-field input{
   min-width: 0;
   width: 100%;
 }
-.forge-brush-color-picker {
+.fantasy-forge .forge-brush-color-picker{
   position: relative;
   display: inline-flex;
   flex-direction: column;
   gap: 4px;
   min-width: 190px;
 }
-.forge-brush-color-picker-label {
+.fantasy-forge .forge-brush-color-picker-label{
   font-size: .82em;
   font-weight: 650;
 }
-.forge-brush-color-trigger {
+.fantasy-forge .forge-brush-color-trigger{
   display: flex;
   align-items: center;
   gap: 8px;
@@ -341,7 +337,7 @@
   border-radius: 5px;
   text-align: left;
 }
-.forge-brush-color-trigger::before {
+.fantasy-forge .forge-brush-color-trigger::before{
   content: "";
   flex: 0 0 18px;
   width: 18px;
@@ -350,7 +346,7 @@
   border-radius: 3px;
   background: var(--forge-selected-color, #7f858c);
 }
-.forge-brush-color-picker-panel {
+.fantasy-forge .forge-brush-color-picker-panel{
   position: absolute;
   z-index: 20;
   top: calc(100% + 4px);
@@ -363,15 +359,15 @@
   background: var(--color-cool-5, #24242a);
   box-shadow: 0 5px 18px rgba(0,0,0,.4);
 }
-.forge-brush-color-picker-panel[hidden] { display: none !important; }
-.forge-brush-color-options {
+.fantasy-forge .forge-brush-color-picker-panel[hidden]{ display: none !important; }
+.fantasy-forge .forge-brush-color-options{
   display: grid;
   grid-template-columns: 1fr;
   gap: 3px;
   max-height: 250px;
   overflow: auto;
 }
-.forge-brush-color-option {
+.fantasy-forge .forge-brush-color-option{
   display: grid;
   grid-template-columns: 22px minmax(0,1fr) auto;
   align-items: center;
@@ -383,22 +379,21 @@
   text-align: left;
   background: transparent;
 }
-.forge-brush-color-option:hover,
-.forge-brush-color-option[aria-selected="true"] {
+.fantasy-forge .forge-brush-color-option:hover, .fantasy-forge .forge-brush-color-option[aria-selected="true"]{
   border-color: var(--color-border-highlight, #c99b56);
   background: rgba(255,255,255,.08);
 }
-.forge-brush-color-option-swatch {
+.fantasy-forge .forge-brush-color-option-swatch{
   width: 20px;
   height: 20px;
   border: 1px solid rgba(255,255,255,.4);
   border-radius: 3px;
 }
-.forge-brush-color-option code {
+.fantasy-forge .forge-brush-color-option code{
   font-size: .78em;
   opacity: .8;
 }
-.forge-brush-color-picker-footer {
+.fantasy-forge .forge-brush-color-picker-footer{
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -411,37 +406,37 @@
 
 
 /* v0.2.17: GM player-progress scope, schematic overlay and one-click diagnostics */
-.forge-grid-title {
+.fantasy-forge .forge-grid-title{
   align-items: center;
   flex-wrap: wrap;
 }
-.forge-grid-title .forge-diagnostics-export {
+.fantasy-forge .forge-grid-title .forge-diagnostics-export{
   margin-left: auto;
   white-space: nowrap;
   font-size: .82em;
   min-height: 28px;
 }
-.forge-gm-progress-view #forge-gm-open-scope {
+.fantasy-forge .forge-gm-progress-view #forge-gm-open-scope{
   min-width: 175px;
 }
-.forge-gm-progress-view #forge-gm-player-overlay-btn {
+.fantasy-forge .forge-gm-progress-view #forge-gm-player-overlay-btn{
   white-space: nowrap;
 }
-#forge-gm-player-overlay-count {
+.fantasy-forge #forge-gm-player-overlay-count{
   min-width: 150px;
 }
 @media (max-width: 760px) {
-  .forge-grid-title .forge-diagnostics-export {
+  .fantasy-forge .forge-grid-title .forge-diagnostics-export{
     margin-left: 0;
   }
-  .forge-gm-progress-view #forge-gm-open-scope {
+  .fantasy-forge .forge-gm-progress-view #forge-gm-open-scope{
     min-width: 145px;
   }
 }
 
 
 /* Installed module version badge */
-.forge-module-version {
+.fantasy-forge .forge-module-version{
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -460,10 +455,10 @@
 
 
 /* v0.2.20: selected-profile actions, material copy and client diagnostics */
-.forge-gm-progress-view #forge-gm-open-scope {
+.fantasy-forge .forge-gm-progress-view #forge-gm-open-scope{
   min-width: 220px;
 }
-.forge-progress-copy {
+.fantasy-forge .forge-progress-copy{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   align-items: end;
@@ -473,25 +468,614 @@
   border: 1px solid var(--color-border-light-2);
   border-radius: 6px;
 }
-.forge-progress-copy > strong,
-.forge-progress-copy > p,
-.forge-progress-copy > button {
+.fantasy-forge .forge-progress-copy > strong, .fantasy-forge .forge-progress-copy > p, .fantasy-forge .forge-progress-copy > button{
   grid-column: 1 / -1;
 }
-.forge-progress-copy label {
+.fantasy-forge .forge-progress-copy label{
   display: grid;
   gap: 4px;
   min-width: 0;
 }
-.forge-progress-copy select {
+.fantasy-forge .forge-progress-copy select{
   max-width: 100%;
   min-width: 0;
 }
-.forge-grid-title .forge-diagnostics-export {
+.fantasy-forge .forge-grid-title .forge-diagnostics-export{
   white-space: normal;
 }
 @media (max-width: 760px) {
-  .forge-gm-progress-view #forge-gm-open-scope {
+  .fantasy-forge .forge-gm-progress-view #forge-gm-open-scope{
     min-width: 0;
   }
+}
+
+
+/* v0.3.0 — layered workspace shell. All selectors are scoped to Fantasy Forge. */
+.fantasy-forge .window-content { padding: 8px; overflow: hidden; }
+.fantasy-forge .forge-grid-shell {
+  --ff-bg: #17181f;
+  --ff-panel: #20232c;
+  --ff-panel-raised: #292d38;
+  --ff-border: rgba(191, 199, 215, .22);
+  --ff-text: #e7e9ef;
+  --ff-muted: #a7adbb;
+  --ff-accent: #d3a66d;
+  --ff-accent-strong: #e4b979;
+  --ff-success: #79b99a;
+  --ff-danger: #d17c82;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 9px;
+  height: 100%;
+  min-height: 0;
+  color: var(--ff-text);
+  background: var(--ff-bg);
+  overflow: hidden;
+  border-radius: 6px;
+}
+.fantasy-forge .forge-grid-shell[data-ff-theme="basalt"] {
+  --ff-bg: #171b20;
+  --ff-panel: #202832;
+  --ff-panel-raised: #2b3642;
+  --ff-border: rgba(163, 187, 204, .25);
+  --ff-text: #e2eaf0;
+  --ff-muted: #a5b7c5;
+  --ff-accent: #8eb6cb;
+  --ff-accent-strong: #b7d4e2;
+  --ff-success: #8ac4a9;
+}
+.fantasy-forge .forge-grid-shell[data-ff-theme="ember"] {
+  --ff-bg: #211a18;
+  --ff-panel: #30231f;
+  --ff-panel-raised: #3d2c25;
+  --ff-border: rgba(225, 167, 127, .24);
+  --ff-text: #f1e7df;
+  --ff-muted: #c3a99a;
+  --ff-accent: #db8758;
+  --ff-accent-strong: #f0a36f;
+  --ff-success: #a6c58e;
+}
+.fantasy-forge .forge-grid-shell[data-ff-theme="moonstone"] {
+  --ff-bg: #171a24;
+  --ff-panel: #222638;
+  --ff-panel-raised: #2d334a;
+  --ff-border: rgba(177, 182, 232, .26);
+  --ff-text: #e8e9f4;
+  --ff-muted: #acb1ce;
+  --ff-accent: #b3a5e8;
+  --ff-accent-strong: #d1c7fa;
+  --ff-success: #87c4b5;
+}
+.fantasy-forge .ff-topbar {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--ff-border);
+  border-radius: 8px;
+  background: var(--ff-panel);
+}
+.fantasy-forge .ff-brand-row,
+.fantasy-forge .ff-brand,
+.fantasy-forge .ff-top-actions,
+.fantasy-forge .ff-context-row,
+.fantasy-forge .ff-gm-context-row,
+.fantasy-forge .ff-zoom-controls,
+.fantasy-forge .ff-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.fantasy-forge .ff-brand-row,
+.fantasy-forge .ff-context-row,
+.fantasy-forge .ff-gm-context-row { flex-wrap: wrap; }
+.fantasy-forge .ff-brand { gap: 9px; flex: 1 1 250px; }
+.fantasy-forge .ff-brand > div { display: grid; gap: 1px; }
+.fantasy-forge .ff-brand > div strong { font-size: 1.08rem; line-height: 1.15; }
+.fantasy-forge .ff-brand-subtitle,
+.fantasy-forge .ff-help,
+.fantasy-forge .ff-context-hint {
+  color: var(--ff-muted);
+  font-size: .79rem;
+  line-height: 1.4;
+}
+.fantasy-forge .ff-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--ff-border);
+  border-radius: 9px;
+  background: var(--ff-panel-raised);
+  color: var(--ff-accent-strong);
+  font-size: 1.35rem;
+}
+.fantasy-forge .ff-top-actions { justify-content: flex-end; flex-wrap: wrap; }
+.fantasy-forge .ff-theme-control,
+.fantasy-forge .ff-context-field {
+  display: grid;
+  gap: 3px;
+  min-width: 125px;
+  color: var(--ff-muted);
+  font-size: .76rem;
+  font-weight: 650;
+}
+.fantasy-forge .ff-theme-control { min-width: 145px; }
+.fantasy-forge .ff-theme-control select,
+.fantasy-forge .ff-context-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 31px;
+  padding: 4px 8px;
+  border: 1px solid var(--ff-border);
+  border-radius: 5px;
+  background: var(--ff-panel-raised);
+  color: var(--ff-text);
+}
+.fantasy-forge .ff-opened-pill {
+  padding: 6px 9px;
+  border: 1px solid var(--ff-border);
+  border-radius: 999px;
+  background: var(--ff-panel-raised);
+  color: var(--ff-text);
+  font-size: .78rem;
+  white-space: nowrap;
+}
+.fantasy-forge .ff-icon-action,
+.fantasy-forge .ff-primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--ff-border);
+  border-radius: 6px;
+  background: var(--ff-panel-raised);
+  color: var(--ff-text);
+  cursor: pointer;
+}
+.fantasy-forge .ff-primary-button {
+  border-color: color-mix(in srgb, var(--ff-accent) 65%, transparent);
+  background: color-mix(in srgb, var(--ff-accent) 17%, var(--ff-panel));
+}
+.fantasy-forge .ff-icon-action:hover,
+.fantasy-forge .ff-primary-button:hover,
+.fantasy-forge .ff-tab-nav .item:hover {
+  border-color: var(--ff-accent);
+  color: var(--ff-accent-strong);
+}
+.fantasy-forge .ff-gm-context-row {
+  align-items: end;
+  padding-top: 7px;
+  border-top: 1px solid var(--ff-border);
+}
+.fantasy-forge .ff-context-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  color: var(--ff-accent-strong);
+  font-size: .8rem;
+  font-weight: 700;
+}
+.fantasy-forge .ff-selection-summary {
+  margin-left: auto;
+  color: var(--ff-muted);
+  font-size: .82rem;
+}
+.fantasy-forge .ff-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(330px, .75fr);
+  gap: 9px;
+  min-width: 0;
+  min-height: 0;
+}
+.fantasy-forge .ff-stage {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 7px;
+  min-width: 0;
+  min-height: 0;
+}
+.fantasy-forge .ff-grid-viewport {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  flex: 1 1 auto;
+  overflow: hidden;
+  align-items: stretch;
+  justify-content: stretch;
+  border: 1px solid var(--ff-border);
+  border-radius: 8px;
+  background: #20232a;
+}
+.fantasy-forge .ff-scene-layers {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: #20232a;
+}
+.fantasy-forge .ff-scene-layer,
+.fantasy-forge .ff-scene-image-layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.fantasy-forge .ff-scene-image-layer {
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: #20232a;
+}
+.fantasy-forge .ff-scene-image-layer img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+.fantasy-forge #forge-grid-canvas {
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+.fantasy-forge #forge-grid-canvas.ff-is-dragging { cursor: grabbing; }
+.fantasy-forge .ff-effects-layer { z-index: 2; pointer-events: none; }
+.fantasy-forge .ff-overlay-layer { z-index: 3; pointer-events: none; }
+.fantasy-forge .ff-stage-badges {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  left: 9px;
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.fantasy-forge .ff-stage-hint,
+.fantasy-forge .ff-stage-layer-hint {
+  padding: 4px 7px;
+  border: 1px solid rgba(255,255,255,.13);
+  border-radius: 5px;
+  background: rgba(15,17,22,.75);
+  color: #d9dce4;
+  font-size: .7rem;
+  backdrop-filter: blur(4px);
+}
+.fantasy-forge .ff-stage-layer-hint { opacity: .7; }
+.fantasy-forge .ff-stage-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 37px;
+}
+.fantasy-forge .ff-zoom-controls button {
+  min-width: 34px;
+  min-height: 30px;
+  border: 1px solid var(--ff-border);
+  border-radius: 5px;
+  background: var(--ff-panel);
+  color: var(--ff-text);
+  cursor: pointer;
+}
+.fantasy-forge .ff-zoom-controls #forge-zoom-value {
+  min-width: 54px;
+  text-align: center;
+  color: var(--ff-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.fantasy-forge .ff-zoom-controls button:last-child { padding: 4px 10px; }
+.fantasy-forge .ff-stage-footer-status { color: var(--ff-muted); font-size: .75rem; }
+.fantasy-forge .ff-sidebar {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--ff-border);
+  border-radius: 8px;
+  background: var(--ff-panel);
+}
+.fantasy-forge .ff-tab-nav {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 1px solid var(--ff-border);
+  scrollbar-width: thin;
+}
+.fantasy-forge .ff-tab-nav .item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--ff-muted);
+  font-size: .78rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fantasy-forge .ff-tab-nav .item.active {
+  border-color: var(--ff-border);
+  background: var(--ff-panel-raised);
+  color: var(--ff-accent-strong);
+  font-weight: 750;
+}
+.fantasy-forge .ff-tab-content {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.fantasy-forge .ff-editor-root { display: contents; }
+.fantasy-forge .ff-tab-panel {
+  display: none;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.fantasy-forge .ff-tab-panel.active { display: block; }
+.fantasy-forge .ff-panel-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 9px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ff-accent) transparent;
+}
+.fantasy-forge .ff-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid var(--ff-border);
+  border-radius: 7px;
+  background: var(--ff-panel);
+}
+.fantasy-forge .ff-card-compact { gap: 7px; }
+.fantasy-forge .ff-card h3 {
+  margin: 0;
+  color: var(--ff-text);
+  font-size: .94rem;
+  line-height: 1.2;
+}
+.fantasy-forge .ff-card-heading {
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.fantasy-forge .ff-card-heading > div { display: grid; gap: 3px; min-width: 0; }
+.fantasy-forge .ff-card-heading p {
+  margin: 0;
+  color: var(--ff-muted);
+  font-size: .74rem;
+}
+.fantasy-forge .ff-section-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--ff-panel-raised);
+  color: var(--ff-accent-strong);
+}
+.fantasy-forge .ff-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 7px;
+}
+.fantasy-forge .ff-kpi {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--ff-border);
+  border-radius: 6px;
+  background: var(--ff-panel-raised);
+}
+.fantasy-forge .ff-kpi span { color: var(--ff-muted); font-size: .72rem; }
+.fantasy-forge .ff-kpi strong { overflow-wrap: anywhere; font-size: .95rem; }
+.fantasy-forge .ff-layer-list { display: grid; gap: 6px; }
+.fantasy-forge .ff-layer-list > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 7px;
+  border-radius: 5px;
+  background: var(--ff-panel-raised);
+  font-size: .76rem;
+}
+.fantasy-forge .ff-layer-list > span i { width: 16px; color: var(--ff-accent-strong); }
+.fantasy-forge .ff-layer-list > span em {
+  margin-left: auto;
+  color: var(--ff-muted);
+  font-size: .68rem;
+  font-style: normal;
+  white-space: nowrap;
+}
+.fantasy-forge .ff-planned-tag {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  border: 1px solid var(--ff-border);
+  border-radius: 999px;
+  color: var(--ff-muted);
+  font-size: .65rem;
+  white-space: nowrap;
+}
+.fantasy-forge .ff-future-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+.fantasy-forge .ff-future-grid span {
+  padding: 7px;
+  border: 1px dashed var(--ff-border);
+  border-radius: 5px;
+  color: var(--ff-muted);
+  font-size: .75rem;
+  text-align: center;
+}
+.fantasy-forge .ff-future-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ff-border);
+  font-size: .78rem;
+}
+.fantasy-forge .ff-future-row:last-child { border-bottom: 0; }
+.fantasy-forge .ff-future-row span { color: var(--ff-muted); text-align: right; }
+.fantasy-forge .ff-progress-material-list { display: grid; gap: 11px; }
+.fantasy-forge .ff-progress-material-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 5px 8px;
+  font-size: .78rem;
+}
+.fantasy-forge .ff-progress-material-row strong { font-variant-numeric: tabular-nums; }
+.fantasy-forge .ff-progress-track {
+  grid-column: 1 / -1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ff-panel-raised);
+}
+.fantasy-forge .ff-progress-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ff-accent);
+}
+.fantasy-forge .ff-private-unavailable { padding: 10px; overflow: auto; }
+.fantasy-forge .ff-warning-card { border-color: color-mix(in srgb, var(--ff-danger) 55%, transparent); }
+.fantasy-forge .ff-help { margin: 0; }
+.fantasy-forge .ff-card .forge-editor-seed { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 7px; }
+.fantasy-forge .ff-card .forge-editor-seed > button,
+.fantasy-forge .ff-card .forge-editor-seed > .forge-reset-opened-option { grid-column: 1 / -1; }
+.fantasy-forge .ff-card .forge-editor-seed .ff-primary-button { grid-column: 1 / -1; width: 100%; }
+.fantasy-forge .ff-card .forge-generation-layout { grid-template-columns: minmax(0,1fr); gap: 10px; }
+.fantasy-forge .ff-card .forge-generation-controls { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
+.fantasy-forge .ff-card .forge-generation-preview { min-width: 0; }
+.fantasy-forge .ff-card .forge-generation-preview canvas { display: block; width: min(100%,210px); height: auto; margin: 0 auto; }
+.fantasy-forge .ff-card .forge-preview-heading { display: grid; gap: 3px; }
+.fantasy-forge .ff-card .forge-preview-heading span { color: var(--ff-muted); font-size: .72rem; }
+.fantasy-forge .ff-card .forge-palette-editor { grid-column: 1 / -1; }
+.fantasy-forge .ff-card .forge-palette-swatches { max-height: 210px; overflow: auto; }
+.fantasy-forge .ff-card .forge-brush-controls { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; align-items: end; }
+.fantasy-forge .ff-card .forge-brush-controls > * { min-width: 0; }
+.fantasy-forge .ff-card .forge-brush-color-picker { grid-column: 1 / -1; }
+.fantasy-forge .ff-card .forge-progress-copy {
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 8px;
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+}
+.fantasy-forge .ff-card .forge-progress-copy > strong,
+.fantasy-forge .ff-card .forge-progress-copy > p,
+.fantasy-forge .ff-card .forge-progress-copy > button { grid-column: 1 / -1; }
+.fantasy-forge .ff-card .forge-progress-copy label { font-size: .76rem; }
+.fantasy-forge .ff-card .forge-progress-copy select { width: 100%; min-width: 0; max-width: 100%; }
+.fantasy-forge .ff-card .forge-pattern-library-controls { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
+.fantasy-forge .ff-card .forge-pattern-library-controls label { display: grid; gap: 4px; min-width: 0; }
+.fantasy-forge .ff-card .forge-pattern-library-controls input,
+.fantasy-forge .ff-card .forge-pattern-library-controls select { width: 100%; min-width: 0; }
+.fantasy-forge .ff-card input,
+.fantasy-forge .ff-card select,
+.fantasy-forge .ff-card button { max-width: 100%; }
+.fantasy-forge .ff-card input[type="text"],
+.fantasy-forge .ff-card input[type="number"],
+.fantasy-forge .ff-card select {
+  min-height: 30px;
+  border-color: var(--ff-border);
+  background-color: var(--ff-panel-raised);
+  color: var(--ff-text);
+}
+.fantasy-forge .ff-card button {
+  border-color: var(--ff-border);
+  border-radius: 5px;
+  background-color: var(--ff-panel-raised);
+  color: var(--ff-text);
+}
+.fantasy-forge .ff-card button:hover { border-color: var(--ff-accent); }
+.fantasy-forge .ff-card .forge-editor-help { color: var(--ff-muted); }
+.fantasy-forge .ff-card .forge-palette-pagination { flex-wrap: wrap; }
+.fantasy-forge .ff-card .forge-palette-pagination input { width: 55px; }
+.fantasy-forge .ff-card .forge-brush-color-picker-panel { z-index: 30; }
+.fantasy-forge .forge-grid-shell button:focus-visible,
+.fantasy-forge .forge-grid-shell select:focus-visible,
+.fantasy-forge .forge-grid-shell input:focus-visible,
+.fantasy-forge .forge-grid-shell .ff-tab-nav .item:focus-visible {
+  outline: 2px solid var(--ff-accent-strong);
+  outline-offset: 2px;
+}
+.fantasy-forge .forge-grid-shell button:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 1060px) {
+  .fantasy-forge .ff-workspace { grid-template-columns: minmax(0,1.1fr) minmax(300px,.9fr); }
+  .fantasy-forge .ff-tab-nav .item { padding-inline: 7px; }
+}
+@media (max-width: 820px) {
+  .fantasy-forge .forge-grid-shell { grid-template-rows: auto minmax(0,1fr); }
+  .fantasy-forge .ff-workspace { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(210px,1fr) minmax(190px,.72fr); }
+  .fantasy-forge .ff-sidebar { max-height: 43vh; }
+  .fantasy-forge .ff-tab-nav .item span { display: inline; }
+  .fantasy-forge .ff-gm-context-row .ff-context-hint { display: none; }
+  .fantasy-forge .ff-stage-layer-hint { display: none; }
+}
+@media (max-width: 560px) {
+  .fantasy-forge .ff-brand-subtitle { display: none; }
+  .fantasy-forge .ff-top-actions { justify-content: flex-start; }
+  .fantasy-forge .ff-context-field { flex: 1 1 120px; }
+  .fantasy-forge .ff-selection-summary { flex: 1 1 100%; margin-left: 0; }
+  .fantasy-forge .ff-card .forge-generation-controls { grid-template-columns: minmax(0,1fr); }
+  .fantasy-forge .ff-card .forge-progress-copy { grid-template-columns: minmax(0,1fr); }
+  .fantasy-forge .ff-card .forge-brush-controls { grid-template-columns: minmax(0,1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fantasy-forge .ff-tab-nav .item,
+  .fantasy-forge .ff-icon-action,
+  .fantasy-forge .ff-primary-button { transition: color .12s ease, border-color .12s ease, background-color .12s ease; }
+}
+
+.fantasy-forge .ff-scene-image-layer img[hidden] { display: none !important; }
+
+.fantasy-forge .ff-board-overlay {
+  position: absolute;
+  transform-origin: top left;
+  pointer-events: none;
+  contain: layout style;
 }

@@ -2,12 +2,17 @@
 
 Current package target: Foundry VTT 14.371.
 
-## v0.2.21 — material redraw, additive learning and diagnostics
+## v0.3.0 — layered workspace UI
 
-- Fixed the material selector's client-side `ReferenceError`; all clients repaint the selected material immediately, while GM-only palette refresh is isolated from canvas rendering.
-- Added a progress transfer mode: **Replace** preserves the previous behavior; **Add (learning)** unions the source and recipient's opened cells for one material or all materials. Recipient discoveries are never removed in add mode, and repeating a transfer is idempotent.
-- Expanded per-client diagnostics with the active local forge window, selected material, viewed profile, public revision and per-material discovery counts, canvas dimensions, browser online/visibility state, and sync/reveal event timings.
-- Console capture now composes with existing console wrappers and skips an already wrapped method, reducing interference with other modules. Diagnostic exports still exclude the private GM map, seeds and player progress records.
+- Replaced the nested GM-tools page with a task-oriented workspace: persistent grid plus native ApplicationV2 tabs for grid, constructor, players, tools, rules, and player progress.
+- The grid canvas is kept mounted outside tab panels. Sidebar navigation never recreates the canvas or resets the camera.
+- Camera zoom and pan are client-local, bounded, and persisted per Foundry user. Pan uses stable Pointer Events with pointer capture, touch-action control and animation-frame redraw scheduling.
+- Kept the prior data model and GM/player operations: material and item selectors, profile targeting, selected/all GM scope, grid generation, seed controls, palette editing, brush editing, player progress brush, overlay, per-material pattern library, copy/merge learning, and aggregated diagnostics.
+- Added four client-local interface themes: Forge, Basalt, Ember and Moonstone.
+- Added a layered scene host for future image-reveal rendering: image background, material/grid canvas, effects canvas and overlay plane. All board planes receive the same camera geometry; third-party modules can subscribe to `fantasyForge.sceneLayersReady` and `fantasyForge.sceneCameraUpdated`.
+- Added a namespaced `fantasyForge.uiFeedback` hook for future button, forge and interaction sounds. No global click handlers or Foundry style overrides are installed.
+- Expanded diagnostics with theme, camera, active workspace tab and mounted scene layers. The private seed and per-user progress arrays remain redacted.
+- The storage schema and existing player progress are unchanged; this is a UI architecture release, not a progress reset or map migration.
 
 
 ## Current prototype
