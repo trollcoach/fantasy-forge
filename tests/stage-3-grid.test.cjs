@@ -188,7 +188,7 @@ function createRuntimeHarness() {
       clearInterval,
       devicePixelRatio: 1
     },
-    ui: { notifications: { error() {}, warn() {}, info() {} } },
+    ui: { notifications: { error() {}, warn() {}, info() {} }, windows: {} },
     console,
     setTimeout,
     clearTimeout,
@@ -203,6 +203,7 @@ function createRuntimeHarness() {
     game,
     settings,
     socketEvents,
+    ui: sandbox.ui,
     async start() {
       await onceHandlers.get("init")();
       await onceHandlers.get("ready")();
@@ -211,6 +212,11 @@ function createRuntimeHarness() {
     addUser(user) { users.set(user.id, user); }
   };
 }
+
+
+test("no call references the removed persistPrivateProgressMap helper", () => {
+  assert.equal(source.includes("persistPrivateProgressMap"), false);
+});
 
 test("reveal requests trust Foundry query sender, not a requester id in payload", async () => {
   const runtime = createRuntimeHarness();
@@ -1090,5 +1096,59 @@ test("player-facing progress view contains only one user's discoveries and no GM
   assert.equal("seed" in view, false);
   assert.equal(JSON.stringify(view).includes(grid.getMaterialSeed(two, "iron")), false);
   assert.equal("progressByUser" in view, false);
+});
+
+
+test("resetting a material clears that material for every player but preserves their other materials", () => {
+  const base = grid.normalizePrivateMap({ seed: "progress-material-reset" }, "progress-material-reset");
+  const one = grid.setUserProgressCells(base, "player-1", "iron", [1, 2], "open").map;
+  const two = grid.setUserProgressCells(one, "player-1", "steel", [3], "open").map;
+  const three = grid.setUserProgressCells(two, "player-2", "iron", [4, 5], "open").map;
+  const four = grid.setUserProgressCells(three, "player-2", "silver", [6], "open").map;
+  const beforeRevision = four.progressRevision;
+  const result = grid.resetUserProgressForMaterial(four, "iron");
+  assert.equal(result.changed, true);
+  assert.equal(result.map.progressRevision, beforeRevision + 1);
+  assert.equal(grid.countUserProgressCells(result.map, "player-1", "iron"), 0);
+  assert.equal(grid.countUserProgressCells(result.map, "player-2", "iron"), 0);
+  assert.deepEqual(plain(result.map.progressByUser["player-1"]), { steel: [3] });
+  assert.deepEqual(plain(result.map.progressByUser["player-2"]), { silver: [6] });
+  assert.equal(grid.resetUserProgressForMaterial(result.map, "iron").changed, false);
+});
+
+
+test("live progress updates redraw changed cells immediately and use full redraw for closes", () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  const base = grid.normalizePrivateMap({ seed: "live-redraw-seed" }, "live-redraw-seed");
+  App.sharedState = grid.buildUserProgressView(base, "player-1");
+  App.gmViewUserId = null;
+
+  const partialDraws = [];
+  let fullDraws = 0;
+  let labelUpdates = 0;
+  const canvas = {};
+  const app = Object.create(App.prototype);
+  app.element = { querySelector: selector => selector === "#forge-grid-canvas" ? canvas : null };
+  app._material = "iron";
+  app._gmRevealAll = false;
+  app._drawCells = cells => partialDraws.push(cells);
+  app._draw = () => { fullDraws++; };
+  app._updateLabels = () => { labelUpdates++; };
+  runtime.ui.windows.forge = app;
+
+  const opened = grid.setUserProgressCells(base, "player-1", "iron", [404], "open").map;
+  App.updateSharedState(grid.buildUserProgressView(opened, "player-1"));
+  assert.equal(partialDraws.length, 1);
+  assert.equal(partialDraws[0].length, 1);
+  assert.equal(partialDraws[0][0].x, 4);
+  assert.equal(partialDraws[0][0].y, 4);
+  assert.equal(fullDraws, 0);
+  assert.equal(labelUpdates, 1);
+
+  const closed = grid.setUserProgressCells(opened, "player-1", "iron", [404], "close").map;
+  App.updateSharedState(grid.buildUserProgressView(closed, "player-1"));
+  assert.equal(fullDraws, 1);
+  assert.equal(labelUpdates, 2);
 });
 

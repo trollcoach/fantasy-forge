@@ -93,3 +93,13 @@ The seed-generation and pattern-library reset checkbox is scoped to the currentl
 - Cell results are cached by material grid definition and reused across player views, avoiding repeated procedural regeneration as players reveal cells.
 - Regression tests cover player isolation, GM open/close operations, progress copying, legacy migration, semantic colour names and private-state sanitization.
 
+## v0.2.16 — progress reset, live refresh and transaction safety
+
+- Fix stale persistence helper references that caused progress copying and checked progress resets during grid generation/pattern application to throw a ReferenceError.
+- Generate or apply a material grid and optionally reset that material's progress for every player as one serialized GM operation and one private-map write.
+- Serialize colour-name changes with progress and grid operations so a concurrent write cannot overwrite another operation's newer private-map state.
+- Preserve socket invalidations that arrive while a player state query is in flight; a follow-up refresh is now guaranteed instead of silently dropping the invalidation.
+- Retry player state retrieval while no active GM is connected or after a transient query failure. Resolve the active GM from the direct Foundry getter with a connected-user fallback.
+- Include semantic colour-name changes in the shared-state diff and redraw logic.
+- Add regression tests for per-player material resets, removed helper references, and immediate incremental/full canvas redraw behaviour.
+
