@@ -3314,14 +3314,30 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     context.setTransform(1, 0, 0, 1, 0, 0);
+    // Keep this plane transparent. In the future an image can sit below it;
+    // unrevealed cells will mask the image and opened cells can expose it.
     context.clearRect(0, 0, pixelWidth, pixelHeight);
-    context.fillStyle = "#20232a";
-    context.fillRect(0, 0, pixelWidth, pixelHeight);
     context.imageSmoothingEnabled = false;
 
     const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
     const geometry = this._getGridGeometry(width, height);
     this._syncSceneLayers(canvas, width, height, pixelWidth, pixelHeight, view, geometry);
+    const sceneRoot = this.element?.querySelector?.("#ff-scene-layers");
+    const imageRevealMode = Boolean(sceneRoot?.dataset?.ffRevealMode === "image" &&
+      sceneRoot.querySelector("#ff-grid-image")?.complete &&
+      sceneRoot.querySelector("#ff-grid-image")?.naturalWidth > 0);
+
+    // In image-reveal mode, cover the board with an opaque mask and clear only
+    // discovered cells. In colour mode the viewport background remains visible
+    // and discovered cells retain their original material colours.
+    if (imageRevealMode) {
+      const boardLeft = this._gridScreenX(0, geometry, view, dpr);
+      const boardRight = this._gridScreenX(GRID_SIZE, geometry, view, dpr);
+      const boardTop = this._gridScreenY(0, geometry, view, dpr);
+      const boardBottom = this._gridScreenY(GRID_SIZE, geometry, view, dpr);
+      context.fillStyle = "#20232a";
+      context.fillRect(boardLeft, boardTop, Math.max(0, boardRight - boardLeft), Math.max(0, boardBottom - boardTop));
+    }
 
     // Every shared cell edge is rounded once in physical pixels. Neighbouring
     // cells therefore meet exactly: no accumulated fractional-coordinate drift.
@@ -3330,8 +3346,12 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
       const top = this._gridScreenY(cell.y, geometry, view, dpr);
       const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
-      context.fillStyle = safeColor(cell.color);
-      context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+      if (imageRevealMode) {
+        context.clearRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+      } else {
+        context.fillStyle = safeColor(cell.color);
+        context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+      }
     }
     if (isCurrentAuthority() && this._showPlayersOverlay) {
       for (const [key, count] of Object.entries(this._playerProgressOverlayCounts ?? {})) {
