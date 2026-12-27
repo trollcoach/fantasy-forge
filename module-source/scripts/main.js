@@ -3324,5 +3324,9 @@ window.FantasyForge = {
     replaceMaterialGrid, sameMaterialGridDefinition, rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
     buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange
+  },
+  diagnostics: {
+    redactDiagnosticString, serializeDiagnosticValue, buildDiagnosticsBundle,
+    get entryCount() { return diagnosticsBuffer.length; }
   }
 };
