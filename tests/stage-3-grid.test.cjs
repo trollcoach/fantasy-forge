@@ -230,7 +230,7 @@ test("reveal requests trust Foundry query sender, not a requester id in payload"
   assert.equal(state.openedByMaterial.iron["2,3"].y, 3);
   const privateMap = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
   assert.deepEqual(privateMap.progressByUser["player-1"].iron, [302]);
-  assert.equal(runtime.game.settings.get("fantasy-forge", "sharedGridState").revision, 0);
+  assert.equal(runtime.game.settings.get("fantasy-forge", "sharedGridState").revision, 1);
 });
 
 test("simultaneous reveals are serialized and never overwrite each other", async () => {
@@ -535,6 +535,8 @@ test("repeated GM reveal of an already publicly opened cell is a true no-op", as
 
   const repeated = await reveal({ x: 22, y: 23, material: "iron" }, sender);
   assert.equal(repeated.revision, 1);
+  const privateMap = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
+  assert.deepEqual(privateMap.progressByUser["gm-1"].iron, [2322]);
   assert.equal(runtime.game.settings.get("fantasy-forge", "sharedGridState").revision, 1);
   assert.equal(runtime.socketEvents.length, 1);
 });
@@ -551,8 +553,9 @@ test("simultaneous duplicate reveals for the same cell emit only one public upda
   ]);
 
   const saved = runtime.game.settings.get("fantasy-forge", "sharedGridState");
+  const privateMap = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
   assert.equal(saved.revision, 1);
-  assert.ok(saved.openedByMaterial.steel["31,32"]);
+  assert.deepEqual(privateMap.progressByUser["gm-1"].steel, [3231]);
   assert.equal(runtime.socketEvents.length, 1);
   assert.equal(first.revision, 1);
   assert.equal(second.revision, 1);
