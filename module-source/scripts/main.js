@@ -299,7 +299,9 @@ function migrateLegacySharedProgress(privateMap, legacyState, userIds = []) {
     ...normalized,
     progressSchemaVersion: 1,
     progressByUser: progress,
-    progressRevision: Math.max(normalized.progressRevision, legacy.revision || 0)
+    // Preserve a non-zero world marker when legacy discoveries existed, even
+    // if the old revision counter was absent or zero.
+    progressRevision: Math.max(normalized.progressRevision, legacy.revision || 0, hasLegacyProgress ? 1 : 0)
   };
 }
 function buildUserProgressView(privateMap, userId) {
@@ -1038,10 +1040,12 @@ async function ensurePrivateGrid() {
     const legacyPublic = sanitizePublicState(legacyWorldState);
     const legacyHasReveals = countOpenedCells(legacyPublic) > 0;
     const privateHasProgress = Object.keys(normalizeProgressByUser(rawMap?.progressByUser)).length > 0;
+    const sharedProgressMarker = Number(legacyWorldState?.revision) > 0;
 
     // Never invent a replacement hidden grid when prior discoveries or player
     // progress exist but the current GM client has lost its private map seed.
-    if (!mapSeed && !savedSeed && (legacyHasReveals || privateHasProgress)) {
+    // The compact world revision marker survives the switch to private profiles.
+    if (!mapSeed && !savedSeed && (legacyHasReveals || privateHasProgress || sharedProgressMarker)) {
       throw new Error(
         "Приватная карта кузницы не найдена на этом клиенте GM. " +
         "Скрытая сетка и прогресс игроков не будут пересозданы автоматически."
