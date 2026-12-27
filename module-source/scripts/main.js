@@ -1850,7 +1850,7 @@ Hooks.once("init", () => {
     type: Array, default: []
   });
   game.settings.register(MODULE_ID, CRAFTING_DATA_KEY, {
-    name: "Профили кузнецов и инструменты", scope: "world", config: false,
+    name: "Профили кузнецов и инструменты", scope: "world", config: false, restricted: true,
     type: Object, default: { schemaVersion: 1, tools: [], profiles: {} }
   });
   game.settings.register(MODULE_ID, MAP_KEY, {
@@ -4803,7 +4803,7 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
       userId: user.id,
       userName: user.name || user.id,
       userInitial: String(user.name || user.id).slice(0, 1).toUpperCase(),
-      isGM: Boolean(game.user?.isGM),
+      isGM: isCurrentAuthority(),
       mastery: profile.mastery,
       toolId: tool.id,
       toolName: tool.name,
@@ -4844,7 +4844,7 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (masteryOutput) masteryOutput.textContent = masteryInput.value + " / 10";
     });
     const save = this.element?.querySelector?.("#forge-profile-save");
-    if (!save || !game.user?.isGM) return;
+    if (!save || !isCurrentAuthority()) return;
     save.onclick = async () => {
       try {
         const mastery = Number(this.element.querySelector("#forge-profile-mastery")?.value || 1);
