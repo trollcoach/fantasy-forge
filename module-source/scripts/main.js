@@ -3880,99 +3880,91 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!canvas?.isConnected || !Array.isArray(cells) || !cells.length) return;
     const context = canvas.getContext("2d");
     if (!context) return;
-    const width = canvas.clientWidth || 700;
-    const height = canvas.clientHeight || 650;
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
+    const width = canvas.clientWidth || 700, height = canvas.clientHeight || 650;
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
     const geometry = this._getGridGeometry(width, height);
+    const renderView = { zoom: 1, ox: 0, oy: 0 };
     const visibleCells = this._getVisibleCells();
     const valid = cells.filter(cell =>
       Number.isInteger(cell?.x) && Number.isInteger(cell?.y) &&
       cell.x >= 0 && cell.y >= 0 && cell.x < GRID_SIZE && cell.y < GRID_SIZE
     );
-    for (const coordinate of valid) {
-      const key = coordinate.x + "," + coordinate.y;
-      const baseCell = visibleCells[key];
-      const left = this._gridScreenX(coordinate.x, geometry, view, dpr);
-      const right = this._gridScreenX(coordinate.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(coordinate.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(coordinate.y + 1, geometry, view, dpr);
-      context.fillStyle = baseCell ? safeColor(baseCell.color) : "#20232a";
+    for (const cell of valid) {
+      const key = cell.x + "," + cell.y;
+      const base = visibleCells[key];
+      const left = this._gridScreenX(cell.x, geometry, renderView, dpr);
+      const right = this._gridScreenX(cell.x + 1, geometry, renderView, dpr);
+      const top = this._gridScreenY(cell.y, geometry, renderView, dpr);
+      const bottom = this._gridScreenY(cell.y + 1, geometry, renderView, dpr);
+      context.fillStyle = base ? safeColor(base.color) : "#20232a";
       context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
       if (isCurrentAuthority() && this._showPlayersOverlay) {
         this._drawPlayerOverlayCell(context, left, top, right, bottom, this._playerProgressOverlayCounts?.[key] ?? 0);
       }
     }
     context.fillStyle = "rgba(255,255,255,.24)";
-    for (const coordinate of valid) {
-      const left = this._gridScreenX(coordinate.x, geometry, view, dpr);
-      const right = this._gridScreenX(coordinate.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(coordinate.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(coordinate.y + 1, geometry, view, dpr);
+    for (const cell of valid) {
+      const left = this._gridScreenX(cell.x, geometry, renderView, dpr);
+      const right = this._gridScreenX(cell.x + 1, geometry, renderView, dpr);
+      const top = this._gridScreenY(cell.y, geometry, renderView, dpr);
+      const bottom = this._gridScreenY(cell.y + 1, geometry, renderView, dpr);
       context.fillRect(left, top, 1, Math.max(0, bottom - top));
       context.fillRect(right, top, 1, Math.max(0, bottom - top));
       context.fillRect(left, top, Math.max(0, right - left), 1);
       context.fillRect(left, bottom, Math.max(0, right - left), 1);
     }
+    const metrics = this._renderMetrics ||= { fullDraws: 0, partialDraws: 0, slowDraws: 0, samples: [], cameraFrameIntervals: [] };
+    metrics.partialDraws++;
+    metrics.lastPartialCellCount = valid.length;
   }
+
 
   _draw(canvas) {
     if (!canvas?.isConnected) return;
+    const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     const context = canvas.getContext("2d");
+    if (!context) return;
     const opened = this._getVisibleCells();
-    if (isCurrentAuthority() && this._showPlayersOverlay && privateGridCache) {
-      const details = buildPlayersProgressDetails(
-        privateGridCache, this._material || MATERIALS[0].id, getWorldUsers()
-      );
-      this._playerProgressOverlayDetails = details;
-      this._playerProgressOverlayCounts = Object.fromEntries(
-        Object.entries(details).map(([key, names]) => [key, names.length])
-      );
+    const materialId = this._material || MATERIALS[0].id;
+    if (isCurrentAuthority() && this._showPlayersOverlay && privateGridCache &&
+        (this._playerProgressOverlayMap !== privateGridCache ||
+         this._playerProgressOverlayMaterial !== materialId ||
+         !this._playerProgressOverlayDetails)) {
+      this._refreshPlayerProgressOverlay();
     }
-    const width = canvas.clientWidth || 700;
-    const height = canvas.clientHeight || 650;
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const width = canvas.clientWidth || 700, height = canvas.clientHeight || 650;
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
     const pixelWidth = Math.max(1, Math.round(width * dpr));
     const pixelHeight = Math.max(1, Math.round(height * dpr));
-
     if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     context.setTransform(1, 0, 0, 1, 0, 0);
-    // Keep this plane transparent. In the future an image can sit below it;
-    // unrevealed cells will mask the image and opened cells can expose it.
     context.clearRect(0, 0, pixelWidth, pixelHeight);
     context.imageSmoothingEnabled = false;
 
     const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
+    const renderView = { zoom: 1, ox: 0, oy: 0 };
     const geometry = this._getGridGeometry(width, height);
     this._syncSceneLayers(canvas, width, height, pixelWidth, pixelHeight, view, geometry);
     const sceneRoot = this.element?.querySelector?.("#ff-scene-layers");
     const imageRevealMode = Boolean(sceneRoot?.dataset?.ffRevealMode === "image" &&
       sceneRoot.querySelector("#ff-grid-image")?.complete &&
       sceneRoot.querySelector("#ff-grid-image")?.naturalWidth > 0);
-
-    // In image-reveal mode, cover the board with an opaque mask and clear only
-    // discovered cells. In colour mode the viewport background remains visible
-    // and discovered cells retain their original material colours.
     if (imageRevealMode) {
-      const boardLeft = this._gridScreenX(0, geometry, view, dpr);
-      const boardRight = this._gridScreenX(GRID_SIZE, geometry, view, dpr);
-      const boardTop = this._gridScreenY(0, geometry, view, dpr);
-      const boardBottom = this._gridScreenY(GRID_SIZE, geometry, view, dpr);
+      const left = this._gridScreenX(0, geometry, renderView, dpr);
+      const right = this._gridScreenX(GRID_SIZE, geometry, renderView, dpr);
+      const top = this._gridScreenY(0, geometry, renderView, dpr);
+      const bottom = this._gridScreenY(GRID_SIZE, geometry, renderView, dpr);
       context.fillStyle = "#20232a";
-      context.fillRect(boardLeft, boardTop, Math.max(0, boardRight - boardLeft), Math.max(0, boardBottom - boardTop));
+      context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
     }
-
-    // Every shared cell edge is rounded once in physical pixels. Neighbouring
-    // cells therefore meet exactly: no accumulated fractional-coordinate drift.
     for (const cell of Object.values(opened)) {
-      const left = this._gridScreenX(cell.x, geometry, view, dpr);
-      const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(cell.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
-      if (imageRevealMode) {
-        context.clearRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
-      } else {
+      const left = this._gridScreenX(cell.x, geometry, renderView, dpr);
+      const right = this._gridScreenX(cell.x + 1, geometry, renderView, dpr);
+      const top = this._gridScreenY(cell.y, geometry, renderView, dpr);
+      const bottom = this._gridScreenY(cell.y + 1, geometry, renderView, dpr);
+      if (imageRevealMode) context.clearRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+      else {
         context.fillStyle = safeColor(cell.color);
         context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
       }
@@ -3983,30 +3975,51 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const match = /^(\d+),(\d+)$/.exec(key);
         if (!match) continue;
         const x = Number(match[1]), y = Number(match[2]);
-        const left = this._gridScreenX(x, geometry, view, dpr);
-        const right = this._gridScreenX(x + 1, geometry, view, dpr);
-        const top = this._gridScreenY(y, geometry, view, dpr);
-        const bottom = this._gridScreenY(y + 1, geometry, view, dpr);
+        const left = this._gridScreenX(x, geometry, renderView, dpr);
+        const right = this._gridScreenX(x + 1, geometry, renderView, dpr);
+        const top = this._gridScreenY(y, geometry, renderView, dpr);
+        const bottom = this._gridScreenY(y + 1, geometry, renderView, dpr);
         this._drawPlayerOverlayCell(context, left, top, right, bottom, count);
       }
       this._updatePlayerOverlayControl();
     }
-
-    // Crisp grid lines: one physical pixel, drawn after the cell fills.
     context.fillStyle = "rgba(255,255,255,.24)";
-    const boardLeft = this._gridScreenX(0, geometry, view, dpr);
-    const boardRight = this._gridScreenX(GRID_SIZE, geometry, view, dpr);
-    const boardTop = this._gridScreenY(0, geometry, view, dpr);
-    const boardBottom = this._gridScreenY(GRID_SIZE, geometry, view, dpr);
+    const boardLeft = this._gridScreenX(0, geometry, renderView, dpr);
+    const boardRight = this._gridScreenX(GRID_SIZE, geometry, renderView, dpr);
+    const boardTop = this._gridScreenY(0, geometry, renderView, dpr);
+    const boardBottom = this._gridScreenY(GRID_SIZE, geometry, renderView, dpr);
     for (let index = 0; index <= GRID_SIZE; index++) {
-      const x = this._gridScreenX(index, geometry, view, dpr);
-      const y = this._gridScreenY(index, geometry, view, dpr);
+      const x = this._gridScreenX(index, geometry, renderView, dpr);
+      const y = this._gridScreenY(index, geometry, renderView, dpr);
       context.fillRect(x, boardTop, 1, Math.max(0, boardBottom - boardTop));
       context.fillRect(boardLeft, y, Math.max(0, boardRight - boardLeft), 1);
     }
-
+    this._syncGenerationPreview();
+    this._drawGMToolTestOverlay?.();
     this._updateZoomLabel();
+    const elapsed = Math.max(0, (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt);
+    const metrics = this._renderMetrics ||= {
+      fullDraws: 0, partialDraws: 0, slowDraws: 0, lastFullDrawMs: 0, maxFullDrawMs: 0,
+      samples: [], cameraFrameIntervals: []
+    };
+    metrics.fullDraws++;
+    metrics.lastFullDrawMs = Number(elapsed.toFixed(2));
+    metrics.maxFullDrawMs = Math.max(metrics.maxFullDrawMs, elapsed);
+    metrics.samples.push(elapsed);
+    if (metrics.samples.length > 120) metrics.samples.shift();
+    if (elapsed > 20) {
+      metrics.slowDraws++;
+      const now = Date.now();
+      if (!metrics.lastSlowDiagnosticAt || now - metrics.lastSlowDiagnosticAt > 3000) {
+        metrics.lastSlowDiagnosticAt = now;
+        recordForgeDiagnostic("canvas_full_draw_slow", {
+          elapsedMs: Number(elapsed.toFixed(2)), openedCells: Object.keys(opened).length,
+          materialId, dpr, zoom: view.zoom
+        }, "WARN");
+      }
+    }
   }
+
 
   _syncSceneLayers(canvas, width, height, pixelWidth, pixelHeight, view, geometry) {
     const root = this.element?.querySelector?.("#ff-scene-layers");
