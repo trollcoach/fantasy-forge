@@ -1473,6 +1473,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const previewButton = editor.querySelector("#forge-preview-refresh");
     const showGridButton = editor.querySelector("#forge-open-grid-btn");
     const brushModeButton = editor.querySelector("#forge-brush-mode-btn");
+    const progressBrushButton = editor.querySelector("#forge-progress-brush-mode-btn");
+    const progressBrushAction = editor.querySelector("#forge-progress-brush-action");
+    const progressCopyFrom = editor.querySelector("#forge-progress-copy-from");
+    const progressCopyTo = editor.querySelector("#forge-progress-copy-to");
+    const progressCopyButton = editor.querySelector("#forge-progress-copy-btn");
     const brushColorIndexInput = editor.querySelector("#forge-brush-color-index");
     const brushColorPickerPanel = editor.querySelector("#forge-brush-color-picker-panel");
     const brushColorPickerOptions = editor.querySelector("#forge-brush-color-options");
@@ -1878,6 +1883,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     showGridButton.onclick = async () => {
       try {
         await ensurePrivateGrid();
+        this._progressBrushEnabled = false;
+        this._progressStroke = null;
+        if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
         this._gmRevealAll = !this._gmRevealAll;
         this._gmGridCache = null;
         this._edit = false;
@@ -1890,6 +1898,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     };
     brushModeButton.onclick = () => {
+      this._progressBrushEnabled = false;
+      this._progressStroke = null;
+      if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
       if (!this._gmRevealAll) {
         ui.notifications.warn("Сначала нажми «Показать всю сетку GM».");
         return;
@@ -1898,6 +1909,48 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       brushModeButton.textContent = this._edit ? "Кисть ВКЛ" : "Кисть ВЫКЛ";
       this._draw(this.element.querySelector("#forge-grid-canvas"));
     };
+
+    if (progressBrushAction) {
+      progressBrushAction.value = this._progressBrushAction || "open";
+      progressBrushAction.onchange = () => {
+        this._progressBrushAction = progressBrushAction.value === "close" ? "close" : "open";
+      };
+    }
+    if (progressBrushButton) {
+      progressBrushButton.textContent = this._progressBrushEnabled ? "Кисть прогресса ВКЛ" : "Кисть прогресса ВЫКЛ";
+      progressBrushButton.onclick = () => {
+        if (this._gmRevealAll) {
+          ui.notifications.warn("Сначала скрой полную скрытую сетку GM.");
+          return;
+        }
+        this._progressBrushEnabled = !this._progressBrushEnabled;
+        this._progressBrushAction = progressBrushAction?.value === "close" ? "close" : "open";
+        this._edit = false;
+        brushModeButton.textContent = "Кисть ВЫКЛ";
+        progressBrushButton.textContent = this._progressBrushEnabled
+          ? "Кисть прогресса ВКЛ"
+          : "Кисть прогресса ВЫКЛ";
+        this._draw(this.element.querySelector("#forge-grid-canvas"));
+      };
+    }
+    if (progressCopyButton) {
+      progressCopyButton.onclick = async () => {
+        const sourceId = progressCopyFrom?.value;
+        const targetId = progressCopyTo?.value;
+        if (!sourceId || !targetId || sourceId === targetId) {
+          ui.notifications.warn("Выбери двух разных игроков.");
+          return;
+        }
+        try {
+          const view = await enqueueProgressOperation(() => copyUserProgressAndSave(sourceId, targetId));
+          if (targetId === this._viewUserId) this.constructor.updateSharedState(view);
+          ui.notifications.info("Прогресс скопирован игроку «" + (game.users.get(targetId)?.name || targetId) + "».");
+        } catch (error) {
+          console.error("[Fantasy Forge] Progress copy failed.", error);
+          ui.notifications.error(error?.message || "Не удалось скопировать прогресс.");
+        }
+      };
+    }
 
     generate.onclick = async () => {
       let seed = normalizeSeed(seedInput.value);
