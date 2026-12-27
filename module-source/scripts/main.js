@@ -1322,7 +1322,10 @@ async function updateUserProgressNow(payload, requester) {
 
   const privateMap = await ensurePrivateGrid();
   const index = y * GRID_SIZE + x;
-  const scope = user.isGM ? (payload.scope === "all" ? "all" : "selected") : "self";
+  const configuredScope = game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "selected";
+  const scope = user.isGM
+    ? (payload.scope === "all" || payload.scope === "selected" ? payload.scope : configuredScope)
+    : "self";
   const selectedTargetId = user.isGM
     ? (normalizeUserId(payload.targetUserId) || user.id)
     : user.id;
