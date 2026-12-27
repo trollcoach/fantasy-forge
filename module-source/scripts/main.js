@@ -1631,6 +1631,37 @@ function getCollectionValues(collection) {
   }
   try { return Array.from(collection); } catch (_) { return []; }
 }
+function getDiagnosticEntriesForExport(maxEntries = DIAGNOSTICS_MAX_ENTRIES, maxTotalChars = 900000) {
+  const count = Math.round(clampNumber(maxEntries, DIAGNOSTICS_MAX_ENTRIES, 1, DIAGNOSTICS_MAX_ENTRIES, 1));
+  const selected = diagnosticsBuffer.slice(-count);
+  const output = [];
+  let remaining = Math.max(10000, Number(maxTotalChars) || 900000);
+  for (let index = selected.length - 1; index >= 0; index--) {
+    const entry = selected[index];
+    let compact = {
+      timestamp: entry.timestamp,
+      level: entry.level,
+      source: entry.source,
+      message: redactDiagnosticString(entry.message).slice(0, 4000),
+      data: entry.data
+    };
+    let encoded = JSON.stringify(compact);
+    if (encoded.length > remaining) {
+      compact = {
+        timestamp: entry.timestamp,
+        level: entry.level,
+        source: entry.source,
+        message: redactDiagnosticString(entry.message).slice(0, Math.min(1200, Math.max(200, remaining - 300))),
+        data: "[Обрезано для ограничения размера экспорта]"
+      };
+      encoded = JSON.stringify(compact);
+    }
+    if (encoded.length > remaining) break;
+    output.push(compact);
+    remaining -= encoded.length;
+  }
+  return output.reverse();
+}
 function buildDiagnosticsBundle(app = null, options = {}) {
   const activeGM = getActiveGM();
   const modules = getCollectionValues(game.modules)
@@ -1690,9 +1721,10 @@ function buildDiagnosticsBundle(app = null, options = {}) {
       privateMapAvailable: Boolean(isCurrentAuthority() && privateGridCache?.seed)
     },
     activeModules: modules,
-    entries: diagnosticsBuffer.slice(-Math.round(clampNumber(
-      options.maxEntries, DIAGNOSTICS_MAX_ENTRIES, 1, DIAGNOSTICS_MAX_ENTRIES, 1
-    )))
+    entries: getDiagnosticEntriesForExport(
+      options.maxEntries ?? DIAGNOSTICS_MAX_ENTRIES,
+      options.maxTotalChars ?? 900000
+    )
   };
 }
 async function collectWorldDiagnosticsBundle(app = null) {
@@ -1706,7 +1738,7 @@ async function collectWorldDiagnosticsBundle(app = null) {
       const remote = await user.query(
         QUERY_DIAGNOSTICS,
         { requestedAt: new Date().toISOString() },
-        { timeout: 6000 }
+        { timeout: 8000 }
       );
       if (!remote || remote.format !== "fantasy-forge-diagnostics" || remote.user?.id !== user.id) {
         throw new Error("Клиент вернул некорректный диагностический пакет.");
@@ -3476,7 +3508,7 @@ window.FantasyForge = {
     normalizeColorName, normalizeMaterialColorNames, getMaterialColorName, getMaterialColorNames, setMaterialColorName,
     normalizeUserId, normalizeProgressIndices, normalizeProgressByUser,
     countUserProgressCells, countAllProgressCells, setUserProgressCells, setProgressForUsers,
-    buildPlayersProgressOverlay, copyUserProgress,
+    buildPlayersProgressOverlay, buildPlayersProgressDetails, copyUserProgress,
     resetUserProgressForMaterial, migrateLegacySharedProgress, buildUserProgressView,
     replaceMaterialGrid, sameMaterialGridDefinition, rebuildOpenedCellsForMaterial, getUsedPaletteIndices,
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
@@ -3484,6 +3516,8 @@ window.FantasyForge = {
   },
   diagnostics: {
     redactDiagnosticString, serializeDiagnosticValue, buildDiagnosticsBundle,
+    getDiagnosticEntriesForExport, collectWorldDiagnosticsBundle, saveDiagnosticsPayload,
+    downloadDiagnosticsBundle,
     get entryCount() { return diagnosticsBuffer.length; }
   }
 };
