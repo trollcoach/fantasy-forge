@@ -2417,6 +2417,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const assignedTool = craftingData.tools.find(tool => tool.id === profile.toolId) || craftingData.tools[0];
       return {
         ...user,
+        initial: String(user.label || "?").slice(0, 1).toUpperCase(),
         mastery: profile.mastery,
         toolId: profile.toolId,
         toolName: assignedTool?.name || DEFAULT_FORGE_TOOL.name,
@@ -2598,7 +2599,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       profileButton.onclick = () => {
         const userId = normalizeUserId(profileButton.dataset.ffOpenProfile);
         if (!userId || !isCurrentAuthority()) return;
-        new ForgePlayerProfileApp(userId).render({ force: true });
+        const existing = Object.values(ui.windows ?? {}).find(app =>
+          app instanceof ForgePlayerProfileApp && app.userId === userId
+        );
+        (existing || new ForgePlayerProfileApp(userId)).render({ force: true });
         recordForgeDiagnostic("player_profile_opened", { userId });
       };
     }
@@ -3617,6 +3621,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const canvas = this.element?.querySelector?.("#forge-generation-preview-canvas");
     if (!canvas) return;
     const visible = Boolean(this._generationPreviewEnabled && this._generationPreviewTabActive);
+    this._generationPreviewVisible = visible;
     canvas.hidden = !visible;
     canvas.setAttribute?.("aria-hidden", String(!visible));
   }
@@ -4638,7 +4643,9 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const qualityStats = Object.entries(qualityLabels).map(([id, label]) => ({
       id, label, count: stats.byQuality[id] || 0
     })).filter(item => item.count > 0);
-    const tools = data.tools.map(entry => ({ id: entry.id, name: entry.name }));
+    const tools = data.tools.map(entry => ({
+      id: entry.id, name: entry.name, selected: entry.id === profile.toolId
+    }));
     return {
       ...base,
       userId: user.id,
@@ -4659,6 +4666,7 @@ class ForgePlayerProfileApp extends HandlebarsApplicationMixin(ApplicationV2) {
       qualityStats,
       recentEvents: [...stats.recentEvents].reverse().map(event => ({
         ...event,
+        isSuccess: event.outcome === "success",
         materialLabel: getMaterial(event.materialId)?.label || event.materialId,
         itemLabel: ITEMS.find(item => item.id === event.itemType)?.label || event.itemType,
         outcomeLabel: event.outcome === "success" ? "Успех" : "Неудача",
