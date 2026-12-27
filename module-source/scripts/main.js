@@ -20,9 +20,9 @@ const TOOL_PATTERN_RADIUS = 4;
 const DEFAULT_FORGE_TOOL = {
   id: "standard-hammer",
   name: "Стандартный молот",
-  description: "Базовый симметричный удар",
+  description: "Базовый одиночный удар",
   builtin: true,
-  pattern: [[0,0],[-1,0],[1,0],[0,-1],[0,1]]
+  pattern: [[0,0]]
 };
 const PALETTE_PAGE_SIZE = 64;
 const DEFAULT_COLOR_LABEL = "Цвет";
@@ -1352,6 +1352,31 @@ function scaleForgeToolPattern(rawPattern, mastery = 1) {
     .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
 }
 
+function buildPlayerRevealIndices(rawCraftingData, userId, centerX, centerY) {
+  if (!Number.isInteger(centerX) || !Number.isInteger(centerY) ||
+      centerX < 0 || centerY < 0 || centerX >= GRID_SIZE || centerY >= GRID_SIZE) {
+    throw new Error("Координаты воздействия инструмента находятся вне сетки.");
+  }
+  const data = normalizeForgeCraftingData(rawCraftingData);
+  const profile = getForgeCraftingProfile(data, userId);
+  const tool = data.tools.find(entry => entry.id === profile.toolId) || data.tools[0];
+  const footprint = scaleForgeToolPattern(tool.pattern, profile.mastery);
+  const indices = new Set();
+  for (const [dx, dy] of footprint) {
+    const x = centerX + dx, y = centerY + dy;
+    if (x < 0 || y < 0 || x >= GRID_SIZE || y >= GRID_SIZE) continue;
+    indices.add(y * GRID_SIZE + x);
+  }
+  indices.add(centerY * GRID_SIZE + centerX);
+  return {
+    indices: [...indices].sort((a, b) => a - b),
+    toolId: tool.id,
+    toolName: tool.name,
+    mastery: profile.mastery,
+    footprintSize: footprint.length
+  };
+}
+
 function buildForgeCraftingEvent(rawData, userId, rawEvent, now = new Date().toISOString()) {
   const id = normalizeUserId(userId);
   if (!id || !isPlainObject(rawEvent)) throw new Error("Некорректный профиль или событие ковки.");
@@ -1645,6 +1670,10 @@ async function updateUserProgressNow(payload, requester) {
 
   const privateMap = await ensurePrivateGrid();
   const index = y * GRID_SIZE + x;
+  const playerFootprint = user.isGM
+    ? { indices: [index], toolId: "", toolName: "", mastery: 1, footprintSize: 1 }
+    : buildPlayerRevealIndices(getForgeCraftingData(), user.id, x, y);
+  const requestedIndices = playerFootprint.indices;
   const configuredScope = game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "selected";
   const scope = user.isGM
     ? (payload.scope === "all" || payload.scope === "selected" ? payload.scope : configuredScope)
@@ -1661,11 +1690,14 @@ async function updateUserProgressNow(payload, requester) {
     : [selectedTargetId];
   if (!targetUserIds.length) throw new Error("Не найдены профили для выбранного режима открытия.");
 
-  const result = setProgressForUsers(privateMap, targetUserIds, materialId, [index], action);
   const viewUserId = selectedTargetId;
+  const previousCellCount = countUserProgressCells(privateMap, viewUserId, materialId);
+  const result = setProgressForUsers(privateMap, targetUserIds, materialId, requestedIndices, action);
   if (!result.changed) return buildUserProgressView(privateMap, viewUserId);
 
   await persistPrivateMap(result.map);
+  const updatedCellCount = countUserProgressCells(privateGridCache, viewUserId, materialId);
+  const addedCells = Math.max(0, updatedCellCount - previousCellCount);
   const view = buildUserProgressView(privateGridCache, viewUserId);
   if (user.isGM) ForgeGridApp.gmViewUserId = viewUserId;
   ForgeGridApp.updateSharedState(view);
@@ -1674,12 +1706,14 @@ async function updateUserProgressNow(payload, requester) {
   console.debug(
     "[Fantasy Forge] Cell " + action + ": " + materialId + " (" + x + ", " + y +
     "); requester=" + user.id + "; target=" + viewUserId +
-    "; scope=" + scope + "; targets=" + targetUserIds.length +
-    "; revision=" + privateGridCache.progressRevision
+    "; scope=" + scope + "; cells=" + requestedIndices.length +
+    "; targets=" + targetUserIds.length + "; revision=" + privateGridCache.progressRevision
   );
   recordForgeDiagnostic("progress_cell_changed", {
     requesterId: user.id, targetUserId: viewUserId, scope, materialId, action,
-    x, y, targetProfiles: targetUserIds.length
+    x, y, requestedCellCount: requestedIndices.length, addedCells,
+    toolId: playerFootprint.toolId, mastery: playerFootprint.mastery,
+    targetProfiles: targetUserIds.length
   });
   return view;
 }
@@ -4834,7 +4868,7 @@ window.FantasyForge = {
     countOpenedCells, isCellAlreadyOpened, shouldIgnoreRevealClick,
     buildPublicStateAfterSeedChange, buildPublicStateAfterMaterialSeedChange,
     normalizeToolPattern, normalizeForgeTools, normalizeForgeStats, normalizeForgeCraftingData,
-    getForgeCraftingProfile, scaleForgeToolPattern, buildForgeCraftingEvent
+    getForgeCraftingProfile, scaleForgeToolPattern, buildForgeCraftingEvent, buildPlayerRevealIndices
   },
   crafting: {
     recordEvent: recordForgeCraftingEvent,
