@@ -181,14 +181,20 @@
                 {{#each progressUsers}}<option value="{{id}}">{{label}}{{#if isGM}} (GM){{/if}}</option>{{/each}}
               </select>
             </label>
-            <label>Какие сетки копировать
+            <label>Какие сетки переносить
               <select id="forge-progress-copy-material">
                 {{#each materials}}<option value="{{id}}">{{label}}</option>{{/each}}
                 <option value="all">Все материалы</option>
               </select>
             </label>
-            <button id="forge-progress-copy-btn" type="button">Скопировать выбранные сетки</button>
-            <p class="forge-editor-help">При копировании одного материала остальные открытия целевого профиля сохраняются. «Все материалы» заменяет весь прогресс целевого профиля.</p>
+            <label>Способ переноса
+              <select id="forge-progress-copy-mode">
+                <option value="replace">Заменить прогресс</option>
+                <option value="add">Добавить прогресс (обучение)</option>
+              </select>
+            </label>
+            <button id="forge-progress-copy-btn" type="button">Перенести прогресс</button>
+            <p class="forge-editor-help">«Заменить» полностью заменяет выбранные сетки. «Добавить» объединяет открытия: клетки получателя сохраняются, к ним добавляются все клетки источника. Повторное обучение не дублирует открытия. При выборе одного материала остальные сетки не затрагиваются.</p>
           </section>
         </div>
       </section>
