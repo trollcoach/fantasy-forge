@@ -2743,10 +2743,19 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       profileButton.onclick = () => {
         const userId = normalizeUserId(profileButton.dataset.ffOpenProfile);
         if (!userId || !isCurrentAuthority()) return;
-        const existing = Object.values(ui.windows ?? {}).find(app =>
-          app instanceof ForgePlayerProfileApp && app.userId === userId
+        const openProfiles = Object.values(ui.windows ?? {}).filter(app =>
+          app instanceof ForgePlayerProfileApp
         );
-        (existing || new ForgePlayerProfileApp(userId)).render({ force: true });
+        const existing = openProfiles.find(app => app.userId === userId);
+        if (existing) {
+          existing.render({ force: true });
+          existing.bringToTop?.();
+        } else {
+          const offset = (openProfiles.length % 8) * 28;
+          new ForgePlayerProfileApp(userId, {
+            position: { left: 90 + offset, top: 70 + offset, width: 520, height: 680 }
+          }).render({ force: true });
+        }
         recordForgeDiagnostic("player_profile_opened", { userId });
       };
     }
@@ -3770,8 +3779,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     setState(progressButton, Boolean(this._progressBrushEnabled),
       progressAction === "close" ? "Кисть закрытия ВКЛ" : "Кисть открытия ВКЛ",
       progressAction === "close" ? "Кисть закрытия ВЫКЛ" : "Кисть открытия ВЫКЛ");
-    setState(fullGridButton, Boolean(this._gmRevealAll),
-      "Скрыть полную сетку GM", "Показать всю сетку GM");
+    setState(fullGridButton, Boolean(this._gmRevealAll), "Скрыть сетку", "Показать сетку");
+    if (fullGridButton) fullGridButton.title = this._gmRevealAll
+      ? "Скрыть полную скрытую сетку GM" : "Показать полную скрытую сетку GM";
   }
 
   _syncGenerationPreview() {
@@ -3791,7 +3801,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.style.top = geometry.originY + "px";
     canvas.style.width = geometry.boardSize + "px";
     canvas.style.height = geometry.boardSize + "px";
-    canvas.style.transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+    canvas.style.transform = "translate(" +
+      (view.ox + geometry.originX * (view.zoom - 1)) + "px, " +
+      (view.oy + geometry.originY * (view.zoom - 1)) + "px) scale(" + view.zoom + ")";
+    canvas.style.transformOrigin = "top left";
+    const board = this.element?.querySelector?.("#forge-grid-canvas");
+    if (board) board.style.opacity = visible ? "0" : "1";
+    const image = this.element?.querySelector?.("#ff-grid-image");
+    if (image) image.style.opacity = visible ? "0" : "1";
     canvas.style.transformOrigin = "top left";
   }
 
@@ -4518,29 +4535,17 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const tabGroup = tabNav?.dataset?.group || group;
       recordForgeDiagnostic("ui_workspace_tab_clicked", { tab: tabId, group: tabGroup });
 
-      let nativeChangeInvoked = false;
-      try {
-        if (typeof this.changeTab === "function") {
-          // Explicit navElement matters when an Application has nested panel wrappers
-          // and more than one tab group is declared in its static configuration.
-          this.changeTab(tabId, tabGroup, { event, navElement: tabNav, force: true });
-          nativeChangeInvoked = true;
-        }
-      } catch (error) {
-        recordForgeDiagnostic("ui_workspace_tab_native_change_failed", {
-          tab: tabId, group: tabGroup, message: error?.message || String(error)
-        }, "WARN");
-      }
-
-      // Keep native ApplicationV2 navigation as the primary path, then reconcile
-      // the visible panels and tabGroups state. This also covers markup variations
-      // where Foundry's delegated tab handler cannot resolve the intended panel.
+      // This workspace uses a persistent canvas and role-dependent nested panels.
+      // Route clicks exclusively through the explicit panel map; Foundry's delegated
+      // selector cannot resolve these nested elements in this ApplicationV2 markup.
+      event.preventDefault?.();
+      event.stopImmediatePropagation?.();
       const applied = this._applyWorkspaceTabPresentation(tabId, tabGroup, tabNav);
       recordForgeDiagnostic(applied ? "ui_workspace_tab_changed" : "ui_workspace_tab_unavailable", {
         tab: tabId,
         group: tabGroup,
         activeTab: this.tabGroups?.[tabGroup] ?? null,
-        nativeChangeInvoked,
+        nativeChangeInvoked: false,
         panelVisible: applied
       }, applied ? "INFO" : "WARN");
     };
