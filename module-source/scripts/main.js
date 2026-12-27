@@ -5,7 +5,7 @@ const SEED_KEY = "gmPrivateGridSeed";
 const MAP_KEY = "gmPrivateGridData";
 const GRID_SIZE = 100;
 const GRID_CELLS = GRID_SIZE * GRID_SIZE;
-const PRIVATE_SCHEMA_VERSION = 4;
+const PRIVATE_SCHEMA_VERSION = 5;
 const PATTERN_LIBRARY_KEY = "gmPatternLibrary";
 const MAX_COLOR_COUNT = GRID_CELLS;
 const PALETTE_PAGE_SIZE = 64;
@@ -97,8 +97,238 @@ function getMaterialPalette(privateMap, materialId) {
   const settings = getMaterialGeneration(privateMap, materialId);
   return normalizeMaterialPalette(materialId, privateMap?.paletteByMaterial?.[materialId], settings.colorCount);
 }
-function getMaterialColorLabel(privateMap, materialId) {
-  return normalizeColorLabel(privateMap?.colorLabelByMaterial?.[materialId]);
+function normalizeColorName(value, index) {
+  const fallback = "Цвет " + (index + 1);
+  const name = String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 48);
+  return name || fallback;
+}
+function normalizeMaterialColorNames(materialId, rawNames, colorCount) {
+  const material = getMaterial(materialId);
+  if (!material || !isPlainObject(rawNames)) return {};
+  const count = Math.round(clampNumber(colorCount, material.palette.length, 2, MAX_COLOR_COUNT, 1));
+  const names = {};
+  for (const [rawIndex, rawName] of Object.entries(rawNames)) {
+    if (!/^\d{1,4}$/.test(rawIndex)) continue;
+    const index = Number(rawIndex);
+    if (!Number.isInteger(index) || index < 0 || index >= count) continue;
+    const name = normalizeColorName(rawName, index);
+    if (name !== "Цвет " + (index + 1)) names[String(index)] = name;
+  }
+  return names;
+}
+function getMaterialColorName(privateMap, materialId, colorIndex) {
+  const settings = getMaterialGeneration(privateMap, materialId);
+  const index = Math.round(clampNumber(colorIndex, 0, 0, settings.colorCount - 1, 1));
+  const names = normalizeMaterialColorNames(
+    materialId, privateMap?.colorNamesByMaterial?.[materialId], settings.colorCount
+  );
+  return names[String(index)] || normalizeColorName("", index);
+}
+function getMaterialColorNames(privateMap, materialId) {
+  const settings = getMaterialGeneration(privateMap, materialId);
+  const names = normalizeMaterialColorNames(
+    materialId, privateMap?.colorNamesByMaterial?.[materialId], settings.colorCount
+  );
+  return Array.from({ length: settings.colorCount }, (_, index) =>
+    names[String(index)] || normalizeColorName("", index)
+  );
+}
+function setMaterialColorName(privateMap, materialId, colorIndex, rawName) {
+  if (!privateMap || !getMaterial(materialId)) throw new Error("Не удалось определить материал палитры.");
+  const settings = getMaterialGeneration(privateMap, materialId);
+  const index = Math.round(clampNumber(colorIndex, -1, 0, settings.colorCount - 1, 1));
+  if (index < 0 || index >= settings.colorCount) throw new Error("Недопустимый индекс цвета.");
+  const names = normalizeMaterialColorNames(materialId, privateMap.colorNamesByMaterial?.[materialId], settings.colorCount);
+  const name = normalizeColorName(rawName, index);
+  if (name === "Цвет " + (index + 1)) delete names[String(index)];
+  else names[String(index)] = name;
+  return normalizePrivateMap({
+    ...privateMap,
+    colorNamesByMaterial: {
+      ...(privateMap.colorNamesByMaterial ?? {}),
+      [materialId]: names
+    }
+  }, getMaterialSeed(privateMap, materialId));
+}
+function normalizeUserId(value) {
+  const id = typeof value === "string" ? value.trim() : "";
+  return /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : "";
+}
+function normalizeProgressIndices(rawIndices) {
+  const values = Array.isArray(rawIndices) ? rawIndices : isPlainObject(rawIndices) ? Object.keys(rawIndices) : [];
+  const indices = new Set();
+  for (const raw of values) {
+    let index = -1;
+    if (Number.isInteger(raw)) index = raw;
+    else if (typeof raw === "string" && /^\d{1,4}$/.test(raw)) index = Number(raw);
+    else if (typeof raw === "string") {
+      const match = /^(\d{1,3}),(\d{1,3})$/.exec(raw);
+      if (match) {
+        const x = Number(match[1]), y = Number(match[2]);
+        if (x < GRID_SIZE && y < GRID_SIZE) index = y * GRID_SIZE + x;
+      }
+    }
+    if (Number.isInteger(index) && index >= 0 && index < GRID_CELLS) indices.add(index);
+    if (indices.size >= GRID_CELLS) break;
+  }
+  return [...indices].sort((a, b) => a - b);
+}
+function normalizeProgressByUser(rawProgress) {
+  const progress = {};
+  if (!isPlainObject(rawProgress)) return progress;
+  for (const [rawUserId, rawMaterials] of Object.entries(rawProgress)) {
+    const userId = normalizeUserId(rawUserId);
+    if (!userId || !isPlainObject(rawMaterials)) continue;
+    const materials = {};
+    for (const material of MATERIALS) {
+      const indices = normalizeProgressIndices(rawMaterials[material.id]);
+      if (indices.length) materials[material.id] = indices;
+    }
+    if (Object.keys(materials).length) progress[userId] = materials;
+  }
+  return progress;
+}
+function countUserProgressCells(privateMap, userId, materialId = null) {
+  const materials = privateMap?.progressByUser?.[normalizeUserId(userId)] ?? {};
+  if (materialId) return normalizeProgressIndices(materials[materialId]).length;
+  return MATERIALS.reduce((total, material) =>
+    total + normalizeProgressIndices(materials[material.id]).length, 0);
+}
+function countAllProgressCells(privateMap, materialId = null) {
+  return Object.keys(privateMap?.progressByUser ?? {}).reduce((total, userId) =>
+    total + countUserProgressCells(privateMap, userId, materialId), 0);
+}
+function setUserProgressCells(privateMap, userId, materialId, rawIndices, action = "open") {
+  const targetId = normalizeUserId(userId);
+  if (!privateMap || !targetId || !getMaterial(materialId) || !["open", "close"].includes(action)) {
+    throw new Error("Некорректные параметры изменения прогресса игрока.");
+  }
+  const normalized = normalizePrivateMap(privateMap, getMaterialSeed(privateMap, materialId));
+  const currentUser = normalized.progressByUser[targetId] ?? {};
+  const current = new Set(normalizeProgressIndices(currentUser[materialId]));
+  let changed = false;
+  for (const index of normalizeProgressIndices(rawIndices)) {
+    if (action === "open" && !current.has(index)) {
+      current.add(index);
+      changed = true;
+    } else if (action === "close" && current.delete(index)) {
+      changed = true;
+    }
+  }
+  if (!changed) return { map: normalized, changed: false };
+  const nextMaterials = { ...currentUser };
+  const indices = [...current].sort((a, b) => a - b);
+  if (indices.length) nextMaterials[materialId] = indices;
+  else delete nextMaterials[materialId];
+  const nextProgress = { ...normalized.progressByUser };
+  if (Object.keys(nextMaterials).length) nextProgress[targetId] = nextMaterials;
+  else delete nextProgress[targetId];
+  return {
+    map: { ...normalized, progressByUser: nextProgress, progressRevision: normalized.progressRevision + 1 },
+    changed: true
+  };
+}
+function copyUserProgress(privateMap, sourceUserId, targetUserId) {
+  const sourceId = normalizeUserId(sourceUserId), targetId = normalizeUserId(targetUserId);
+  if (!privateMap || !sourceId || !targetId || sourceId === targetId) {
+    throw new Error("Выбери двух разных игроков для копирования прогресса.");
+  }
+  const normalized = normalizePrivateMap(privateMap, privateMap.seed);
+  const source = normalized.progressByUser[sourceId] ?? {};
+  const copied = {};
+  for (const material of MATERIALS) {
+    const indices = normalizeProgressIndices(source[material.id]);
+    if (indices.length) copied[material.id] = indices;
+  }
+  const before = JSON.stringify(normalized.progressByUser[targetId] ?? {});
+  const after = JSON.stringify(copied);
+  if (before === after) return { map: normalized, changed: false };
+  const nextProgress = { ...normalized.progressByUser };
+  if (Object.keys(copied).length) nextProgress[targetId] = copied;
+  else delete nextProgress[targetId];
+  return {
+    map: { ...normalized, progressByUser: nextProgress, progressRevision: normalized.progressRevision + 1 },
+    changed: true
+  };
+}
+function resetUserProgressForMaterial(privateMap, materialId) {
+  if (!privateMap || !getMaterial(materialId)) return { map: privateMap, changed: false };
+  const normalized = normalizePrivateMap(privateMap, getMaterialSeed(privateMap, materialId));
+  let changed = false;
+  const nextProgress = {};
+  for (const [userId, rawMaterials] of Object.entries(normalized.progressByUser)) {
+    const materials = { ...rawMaterials };
+    if (normalizeProgressIndices(materials[materialId]).length) {
+      delete materials[materialId];
+      changed = true;
+    }
+    if (Object.keys(materials).length) nextProgress[userId] = materials;
+  }
+  if (!changed) return { map: normalized, changed: false };
+  return {
+    map: { ...normalized, progressByUser: nextProgress, progressRevision: normalized.progressRevision + 1 },
+    changed: true
+  };
+}
+function migrateLegacySharedProgress(privateMap, legacyState, userIds = []) {
+  const normalized = normalizePrivateMap(privateMap, privateMap?.seed);
+  if (normalized.progressSchemaVersion >= 1) return normalized;
+  const legacy = sanitizePublicState(legacyState);
+  const legacyByMaterial = {};
+  let hasLegacyProgress = false;
+  for (const material of MATERIALS) {
+    const indices = Object.keys(legacy.openedByMaterial[material.id] ?? {}).map(key => {
+      const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
+      return match ? Number(match[2]) * GRID_SIZE + Number(match[1]) : -1;
+    }).filter(index => Number.isInteger(index) && index >= 0 && index < GRID_CELLS);
+    if (indices.length) {
+      legacyByMaterial[material.id] = normalizeProgressIndices(indices);
+      hasLegacyProgress = true;
+    }
+  }
+  const ids = [...new Set(userIds.map(normalizeUserId).filter(Boolean))];
+  if (!ids.length && normalizeUserId(game.user?.id)) ids.push(game.user.id);
+  const progress = { ...normalized.progressByUser };
+  if (hasLegacyProgress) {
+    for (const userId of ids) {
+      if (progress[userId]) continue;
+      progress[userId] = JSON.parse(JSON.stringify(legacyByMaterial));
+    }
+  }
+  return {
+    ...normalized,
+    progressSchemaVersion: 1,
+    progressByUser: progress,
+    progressRevision: Math.max(normalized.progressRevision, legacy.revision || 0)
+  };
+}
+function buildUserProgressView(privateMap, userId) {
+  const targetId = normalizeUserId(userId);
+  const openedByMaterial = Object.fromEntries(MATERIALS.map(material => [material.id, {}]));
+  if (!privateMap || !targetId) {
+    return sanitizePublicState({ revision: privateMap?.progressRevision ?? 0, userId: targetId, openedByMaterial });
+  }
+  const userProgress = privateMap.progressByUser?.[targetId] ?? {};
+  for (const material of MATERIALS) {
+    const indices = normalizeProgressIndices(userProgress[material.id]);
+    if (!indices.length) continue;
+    const palette = getMaterialPalette(privateMap, material.id);
+    const settings = { ...getMaterialGeneration(privateMap, material.id), palette };
+    const resolver = createPatchColorResolver(getMaterialSeed(privateMap, material.id), material.id, settings);
+    const opened = openedByMaterial[material.id];
+    for (const index of indices) {
+      const x = index % GRID_SIZE, y = Math.floor(index / GRID_SIZE);
+      const cell = getCellFromPrivateMap(privateMap, material.id, x, y, resolver, palette);
+      if (cell) opened[x + "," + y] = cell;
+    }
+  }
+  return sanitizePublicState({
+    schemaVersion: 3,
+    revision: privateMap.progressRevision,
+    userId: targetId,
+    openedByMaterial,
+    colorNamesByMaterial: privateMap.colorNamesByMaterial
+  });
 }
 
 function makeSeed() {
@@ -330,9 +560,11 @@ function normalizePrivateMap(rawMap, seed) {
       material.id, normalizeGenerationSettings(rawMap?.generationByMaterial?.[material.id] ?? rawMap?.generation)
     ])),
     paletteByMaterial: {},
-    colorLabelByMaterial: Object.fromEntries(MATERIALS.map(material => [
-      material.id, normalizeColorLabel(rawMap?.colorLabelByMaterial?.[material.id])
-    ])),
+    colorNamesByMaterial: {},
+    progressSchemaVersion: Number.isInteger(rawMap?.progressSchemaVersion) ? rawMap.progressSchemaVersion : 0,
+    progressRevision: Number.isSafeInteger(rawMap?.progressRevision) && rawMap.progressRevision >= 0
+      ? rawMap.progressRevision : 0,
+    progressByUser: normalizeProgressByUser(rawMap?.progressByUser),
     overridesByMaterial: Object.fromEntries(MATERIALS.map(material => [material.id, {}]))
   };
   if (!isPlainObject(rawMap)) {
@@ -348,6 +580,11 @@ function normalizePrivateMap(rawMap, seed) {
     normalized.paletteByMaterial[material.id] = normalizeMaterialPalette(
       material.id,
       rawMap.paletteByMaterial?.[material.id],
+      normalized.generationByMaterial[material.id].colorCount
+    );
+    normalized.colorNamesByMaterial[material.id] = normalizeMaterialColorNames(
+      material.id,
+      rawMap.colorNamesByMaterial?.[material.id],
       normalized.generationByMaterial[material.id].colorCount
     );
   }
@@ -394,10 +631,19 @@ function normalizePrivateMap(rawMap, seed) {
 function sanitizePublicState(rawState) {
   const state = isPlainObject(rawState) ? rawState : {};
   const result = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     revision: Number.isSafeInteger(state.revision) && state.revision >= 0 ? state.revision : 0,
+    userId: normalizeUserId(state.userId),
+    colorNamesByMaterial: {},
     openedByMaterial: Object.fromEntries(MATERIALS.map(m => [m.id, {}]))
   };
+  if (isPlainObject(state.colorNamesByMaterial)) {
+    for (const material of MATERIALS) {
+      result.colorNamesByMaterial[material.id] = normalizeMaterialColorNames(
+        material.id, state.colorNamesByMaterial[material.id], MAX_COLOR_COUNT
+      );
+    }
+  }
 
   for (const material of MATERIALS) {
     const source = state.openedByMaterial?.[material.id];
@@ -480,7 +726,7 @@ function normalizePatternLibrary(rawLibrary) {
     normalized.push({
       id: String(raw.id ?? "pattern-" + normalized.length).slice(0, 80),
       name, targetType, materialId: material.id, seed, generation, palette, overrides,
-      colorLabel: normalizeColorLabel(raw.colorLabel),
+      colorNames: normalizeMaterialColorNames(material.id, raw.colorNames, generation.colorCount),
       createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : 0
     });
   }
@@ -515,7 +761,9 @@ function savePatternToLibrary(rawLibrary, privateMap, materialId, rawName) {
     generation: getMaterialGeneration(privateMap, materialId),
     palette,
     overrides,
-    colorLabel: getMaterialColorLabel(privateMap, materialId),
+    colorNames: normalizeMaterialColorNames(
+      materialId, privateMap.colorNamesByMaterial?.[materialId], getMaterialGeneration(privateMap, materialId).colorCount
+    ),
     createdAt: Date.now()
   };
   if (!pattern.seed) throw new Error("У текущего материала нет применённого seed.");
@@ -538,9 +786,9 @@ function applyLibraryPatternToMaterial(privateMap, rawPattern, targetMaterialId)
     seedByMaterial: { ...(privateMap.seedByMaterial ?? {}), [targetMaterialId]: pattern.seed },
     generationByMaterial: { ...(privateMap.generationByMaterial ?? {}), [targetMaterialId]: pattern.generation },
     paletteByMaterial: { ...(privateMap.paletteByMaterial ?? {}), [targetMaterialId]: [...pattern.palette] },
-    colorLabelByMaterial: {
-      ...(privateMap.colorLabelByMaterial ?? {}),
-      [targetMaterialId]: normalizeColorLabel(pattern.colorLabel)
+    colorNamesByMaterial: {
+      ...(privateMap.colorNamesByMaterial ?? {}),
+      [targetMaterialId]: normalizeMaterialColorNames(targetMaterialId, pattern.colorNames, pattern.generation.colorCount)
     },
     overridesByMaterial: {
       ...(privateMap.overridesByMaterial ?? {}),
@@ -568,7 +816,7 @@ function replaceMaterialGrid(privateMap, materialId, options = {}) {
   if (!seed) throw new Error("Для создания сетки требуется непустой seed.");
   const generation = normalizeGenerationSettings(options.generation);
   const palette = normalizeMaterialPalette(materialId, options.palette, generation.colorCount);
-  const colorLabel = normalizeColorLabel(options.colorLabel ?? getMaterialColorLabel(current, materialId));
+  const colorNames = normalizeMaterialColorNames(materialId, options.colorNames ?? current.colorNamesByMaterial?.[materialId], generation.colorCount);
   const changed = getMaterialSeed(current, materialId) !== seed ||
     JSON.stringify(getMaterialGeneration(current, materialId)) !== JSON.stringify(generation) ||
     JSON.stringify(getMaterialPalette(current, materialId)) !== JSON.stringify(palette);
@@ -579,7 +827,7 @@ function replaceMaterialGrid(privateMap, materialId, options = {}) {
     seedByMaterial: { ...current.seedByMaterial, [materialId]: seed },
     generationByMaterial: { ...current.generationByMaterial, [materialId]: generation },
     paletteByMaterial: { ...current.paletteByMaterial, [materialId]: palette },
-    colorLabelByMaterial: { ...current.colorLabelByMaterial, [materialId]: colorLabel },
+    colorNamesByMaterial: { ...current.colorNamesByMaterial, [materialId]: colorNames },
     overridesByMaterial: {
       ...current.overridesByMaterial,
       [materialId]: changed ? {} : JSON.parse(JSON.stringify(current.overridesByMaterial?.[materialId] ?? {}))
