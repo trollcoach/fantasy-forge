@@ -135,6 +135,7 @@ function createRuntimeHarness() {
   const settings = new Map();
   const socketEvents = [];
   const socketListeners = new Map();
+  const savedFiles = [];
   const gm = { id: "gm-1", active: true, isGM: true, isBanned: false };
   const player = { id: "player-1", active: true, isGM: false, isBanned: false };
   users.set(gm.id, gm);
@@ -187,6 +188,11 @@ function createRuntimeHarness() {
           ApplicationV2: class ApplicationV2 {},
           HandlebarsApplicationMixin: Base => Base
         }
+      },
+      utils: {
+        saveDataToFile(data, type, filename) {
+          savedFiles.push({ data, type, filename });
+        }
       }
     },
     game,
@@ -195,7 +201,10 @@ function createRuntimeHarness() {
       clearTimeout,
       setInterval,
       clearInterval,
-      devicePixelRatio: 1
+      devicePixelRatio: 1,
+      navigator: { userAgent: "Fantasy Forge regression harness", language: "ru-RU" },
+      innerWidth: 1400,
+      innerHeight: 900
     },
     ui: { notifications: { error() {}, warn() {}, info() {} }, windows: {} },
     console,
@@ -212,6 +221,7 @@ function createRuntimeHarness() {
     game,
     settings,
     socketEvents,
+    savedFiles,
     ui: sandbox.ui,
     async start() {
       await onceHandlers.get("init")();
@@ -1052,7 +1062,7 @@ test("copying progress replaces the target profile but leaves the source and oth
     iron: [1, 4], steel: [7]
   });
   assert.deepEqual(plain(copied.map.progressByUser["player-3"]), { silver: [10] });
-  assert.throws(() => grid.copyUserProgress(four, "player-1", "player-1"), /двух разных игроков/);
+  assert.throws(() => grid.copyUserProgress(four, "player-1", "player-1"), /двух разных пользователей/);
 });
 
 test("legacy shared discoveries are migrated once to all existing user profiles", () => {
@@ -1263,7 +1273,7 @@ test("one-click diagnostic download is wired for player and GM application rende
 
 
 
-test("GM reveal query targets GM profiles or every world profile according to scope", async () => {
+test("GM reveal targets the viewed profile or all profiles only when explicitly selected", async () => {
   const runtime = createRuntimeHarness();
   runtime.addUser({ id: "gm-2", active: false, isGM: true, isBanned: false });
   runtime.addUser({ id: "player-2", active: false, isGM: false, isBanned: false });
@@ -1271,17 +1281,21 @@ test("GM reveal query targets GM profiles or every world profile according to sc
   const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
   const gm = runtime.game.users.get("gm-1");
 
-  await reveal({ x: 4, y: 5, material: "iron", scope: "gm" }, {}, gm);
+  await reveal({
+    x: 4, y: 5, material: "iron", scope: "selected", targetUserId: "player-1"
+  }, {}, gm);
   let map = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
-  assert.deepEqual(map.progressByUser["gm-1"].iron, [504]);
-  assert.deepEqual(map.progressByUser["gm-2"].iron, [504]);
-  assert.equal(map.progressByUser["player-1"], undefined);
+  assert.deepEqual(plain(map.progressByUser["player-1"].iron), [504]);
+  assert.equal(map.progressByUser["gm-1"], undefined);
+  assert.equal(map.progressByUser["gm-2"], undefined);
   assert.equal(map.progressByUser["player-2"], undefined);
 
-  await reveal({ x: 7, y: 8, material: "iron", scope: "all" }, {}, gm);
+  await reveal({
+    x: 7, y: 8, material: "iron", scope: "all", targetUserId: "player-1"
+  }, {}, gm);
   map = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
   for (const id of ["gm-1", "gm-2", "player-1", "player-2"]) {
-    assert.deepEqual(plain(map.progressByUser[id].iron), id === "gm-1" || id === "gm-2"
+    assert.deepEqual(plain(map.progressByUser[id].iron), id === "player-1"
       ? [504, 807] : [807]);
   }
 });
@@ -1310,5 +1324,157 @@ test("visible version badge is populated from the installed module manifest vers
   assert.match(template, /id="forge-module-version"[^>]*>v\{\{moduleVersion\}\}<\/span>/);
   assert.match(source, /moduleVersion: game\.modules\?\.get\?\.\(MODULE_ID\)\?\.version/);
   assert.match(source, /moduleVersion:/);
-  assert.equal(manifest.version, "0.2.19");
+  assert.equal(manifest.version, "0.2.20");
 });
+
+
+test("copying one material replaces only that grid and preserves the target's other materials", () => {
+  const base = grid.normalizePrivateMap({ seed: "single-grid-copy" }, "single-grid-copy");
+  const sourceIron = grid.setUserProgressCells(base, "source", "iron", [10, 20], "open").map;
+  const sourceSteel = grid.setUserProgressCells(sourceIron, "source", "steel", [30], "open").map;
+  const targetIron = grid.setUserProgressCells(sourceSteel, "target", "iron", [99], "open").map;
+  const targetSilver = grid.setUserProgressCells(targetIron, "target", "silver", [77], "open").map;
+
+  const copied = grid.copyUserProgress(targetSilver, "source", "target", "iron");
+  assert.equal(copied.changed, true);
+  assert.deepEqual(plain(copied.map.progressByUser.target), {
+    iron: [10, 20],
+    silver: [77]
+  });
+  assert.deepEqual(plain(copied.map.progressByUser.source), {
+    iron: [10, 20],
+    steel: [30]
+  });
+  assert.deepEqual(plain(copied.copiedMaterials), ["iron"]);
+});
+
+test("copying a material with no source discoveries clears only that target grid", () => {
+  const base = grid.normalizePrivateMap({ seed: "empty-grid-copy" }, "empty-grid-copy");
+  const targetIron = grid.setUserProgressCells(base, "target", "iron", [1, 2], "open").map;
+  const targetSteel = grid.setUserProgressCells(targetIron, "target", "steel", [3], "open").map;
+  const sourceSilver = grid.setUserProgressCells(targetSteel, "source", "silver", [4], "open").map;
+
+  const copied = grid.copyUserProgress(sourceSilver, "source", "target", "iron");
+  assert.equal(copied.changed, true);
+  assert.deepEqual(plain(copied.map.progressByUser.target), { steel: [3] });
+});
+
+test("copying all materials still replaces the complete target profile", () => {
+  const base = grid.normalizePrivateMap({ seed: "all-grid-copy" }, "all-grid-copy");
+  const sourceIron = grid.setUserProgressCells(base, "source", "iron", [1], "open").map;
+  const sourceSteel = grid.setUserProgressCells(sourceIron, "source", "steel", [2], "open").map;
+  const targetSilver = grid.setUserProgressCells(sourceSteel, "target", "silver", [99], "open").map;
+  const copied = grid.copyUserProgress(targetSilver, "source", "target", null);
+
+  assert.deepEqual(plain(copied.map.progressByUser.target), { iron: [1], steel: [2] });
+  assert.deepEqual(plain(copied.copiedMaterials), ["iron", "steel", "silver", "mithril"]);
+});
+
+test("player overlay hover details identify exact players for each cell", () => {
+  const base = grid.normalizePrivateMap({ seed: "player-overlay-details" }, "player-overlay-details");
+  const one = grid.setUserProgressCells(base, "player-1", "iron", [101, 202], "open").map;
+  const two = grid.setUserProgressCells(one, "player-2", "iron", [101, 303], "open").map;
+  const three = grid.setUserProgressCells(two, "gm-1", "iron", [101], "open").map;
+  const details = plain(grid.buildPlayersProgressDetails(three, "iron", [
+    { id: "gm-1", name: "Game Master", isGM: true },
+    { id: "player-1", name: "Алиса", isGM: false },
+    { id: "player-2", name: "Борис", isGM: false }
+  ]));
+  assert.deepEqual(details, {
+    "1,1": ["Алиса", "Борис"],
+    "2,2": ["Алиса"],
+    "3,3": ["Борис"]
+  });
+  assert.equal(JSON.stringify(details).includes("Game Master"), false);
+});
+
+test("GM progress actions use the currently viewed profile without switching to GM", () => {
+  assert.doesNotMatch(source, /_activateGMProgressView/);
+  assert.match(source, /targetUserId = normalizeUserId\(this\._viewUserId\) \|\| game\.user\.id/);
+  assert.match(source, /payload\.targetUserId = normalizeUserId\(this\._viewUserId\)/);
+  assert.match(source, /saveUserProgressCells\(stroke\.targetUserId, stroke\.materialId/);
+  assert.match(source, /scope: this\._gmProgressScope === "all" \? "all" : "selected"/);
+  assert.match(source, /scope === "all"\s*\?\s*getProgressScopeUserIds\("all"\)\s*:\s*\[target\.id\]/);
+});
+
+test("GM scope selector preserves the viewed profile and defaults to selected profile", () => {
+  assert.match(source, /GM_OPEN_SCOPE_KEY, \{[\s\S]*?default: "selected"/);
+  assert.match(source, /this\._gmProgressScope = game\.settings\.get\(MODULE_ID, GM_OPEN_SCOPE_KEY\) === "all" \? "all" : "selected"/);
+  assert.doesNotMatch(source, /Show the active GM's own profile after changing the operation scope/);
+  assert.match(template, /<option value="selected">Только выбранный профиль<\/option>/);
+  assert.match(template, /<option value="all">Все профили \(GM и игроки\)<\/option>/);
+});
+
+test("copy UI selects any profile and one material or all materials", () => {
+  assert.match(template, /id="forge-progress-copy-from"[\s\S]*?progressUsers/);
+  assert.match(template, /id="forge-progress-copy-to"[\s\S]*?progressUsers/);
+  assert.match(template, /id="forge-progress-copy-material"/);
+  assert.match(template, /<option value="all">Все материалы<\/option>/);
+  assert.match(source, /copyUserProgressAndSave\(sourceId, targetId, materialId\)/);
+});
+
+test("GM diagnostics query is restricted to GM requesters", async () => {
+  const runtime = createRuntimeHarness();
+  await runtime.start();
+  const collect = runtime.sandbox.CONFIG.queries["fantasy-forge.collectClientDiagnostics"];
+  await assert.rejects(collect({}, {}, runtime.game.users.get("player-1")), /только GM/i);
+  const local = await collect({}, {}, runtime.game.users.get("gm-1"));
+  assert.equal(local.format, "fantasy-forge-diagnostics");
+  assert.equal(local.user.id, "gm-1");
+});
+
+test("one GM diagnostics export collects active clients and marks offline profiles", async () => {
+  const runtime = createRuntimeHarness();
+  const remoteBundle = {
+    format: "fantasy-forge-diagnostics",
+    schemaVersion: 1,
+    exportedAt: "2026-12-27T00:00:00.000Z",
+    user: { id: "player-1", name: "Player 1", isGM: false },
+    entries: [{ timestamp: "2026-12-27T00:00:00.000Z", level: "ERROR", source: "console.error", message: "remote error" }]
+  };
+  const player = runtime.game.users.get("player-1");
+  player.name = "Player 1";
+  let queryArgs = null;
+  player.query = async (...args) => {
+    queryArgs = args;
+    return remoteBundle;
+  };
+  runtime.addUser({ id: "player-2", name: "Offline Player", active: false, isGM: false, isBanned: false });
+  await runtime.start();
+
+  const world = await runtime.sandbox.window.FantasyForge.diagnostics.collectWorldDiagnosticsBundle();
+  assert.equal(world.format, "fantasy-forge-world-diagnostics");
+  assert.equal(world.summary.collectedClients, 2);
+  assert.equal(world.summary.offlineClients, 1);
+  assert.equal(world.summary.unavailableClients, 0);
+  assert.equal(world.clients.find(client => client.userId === "player-1").status, "collected");
+  assert.equal(world.clients.find(client => client.userId === "player-2").status, "offline");
+  assert.equal(queryArgs[0], "fantasy-forge.collectClientDiagnostics");
+  assert.equal(queryArgs[2].timeout, 8000);
+
+  const downloaded = await runtime.sandbox.window.FantasyForge.diagnostics.downloadDiagnosticsBundle();
+  assert.equal(downloaded, true);
+  assert.equal(runtime.savedFiles.length, 1);
+  assert.equal(runtime.savedFiles[0].type, "application/json");
+  const saved = JSON.parse(runtime.savedFiles[0].data);
+  assert.equal(saved.format, "fantasy-forge-world-diagnostics");
+  assert.equal(saved.clients.length, 3);
+});
+
+test("diagnostics export uses Foundry's native file saver with a browser fallback", () => {
+  assert.match(source, /foundry\?\.utils\?\.saveDataToFile/);
+  assert.match(source, /saveDiagnosticsPayload/);
+  assert.match(source, /diagnosticsExportInProgress/);
+  assert.match(source, /QUERY_DIAGNOSTICS/);
+  assert.match(template, /Скачать логи клиентов/);
+});
+
+test("diagnostics log export is bounded by entry count and serialized character budget", () => {
+  for (let index = 0; index < 24; index++) {
+    diagnostics.recordForgeDiagnostic("large_log_test", { detail: "x".repeat(1800), index });
+  }
+  const compact = diagnostics.getDiagnosticEntriesForExport(24, 12000);
+  assert.ok(compact.length > 0);
+  assert.ok(JSON.stringify(compact).length < 12200);
+});
+

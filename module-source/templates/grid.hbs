@@ -4,8 +4,8 @@
       <strong>Кузница — исследование материала</strong>
       <span id="forge-module-version" class="forge-module-version" title="Установленная версия Fantasy Forge">v{{moduleVersion}}</span>
       <span id="forge-opened-count">Раскрыто клеток: {{openedCount}}</span>
-      <button id="forge-diagnostics-export-btn" class="forge-diagnostics-export" type="button" title="Скачать логи Foundry и Fantasy Forge одним JSON-файлом">
-        Скачать диагностику
+      <button id="forge-diagnostics-export-btn" class="forge-diagnostics-export" type="button" title="GM соберёт диагностику со всех подключённых клиентов одним файлом; игрок скачивает только свои логи">
+        Скачать логи клиентов
       </button>
     </div>
     <div class="forge-grid-selection">
@@ -25,16 +25,16 @@
           </select>
         </label>
         {{#if privateMapAvailable}}
-          <label>Открытия от GM
+          <label>Куда применять действия GM
             <select id="forge-gm-open-scope">
-              <option value="gm">Только профили GM</option>
-              <option value="all">GM и все игроки</option>
+              <option value="selected">Только выбранный профиль</option>
+              <option value="all">Все профили (GM и игроки)</option>
             </select>
           </label>
           <button id="forge-gm-player-overlay-btn" type="button">Показать открытия игроков</button>
           <span id="forge-gm-player-overlay-count" class="forge-editor-help">Открытия игроков: скрыты</span>
         {{/if}}
-        <span class="forge-editor-help">Список профилей задаёт просмотр. Режим выше определяет, чьи профили меняют клик и кисть.</span>
+        <span class="forge-editor-help">В режиме выбранного профиля клик, правая кнопка и кисть меняют только того, чью сетку сейчас просматриваешь. «Все профили» применяет действие ко всем сразу.</span>
       </div>
     {{/if}}
     {{#if isActiveGM}}
@@ -170,19 +170,25 @@
             <p class="forge-editor-help">Сохраняются название, seed, параметры, палитра и ручные мазки кисти. Выбранный паттерн загружается в предпросмотр, а копирование изменяет только выбранный материал.</p>
           </details>
           <section class="forge-progress-copy">
-            <strong>Копирование прогресса между игроками</strong>
+            <strong>Копирование прогресса между профилями</strong>
             <label>Скопировать от
               <select id="forge-progress-copy-from">
-                {{#each progressPlayers}}<option value="{{id}}">{{label}}</option>{{/each}}
+                {{#each progressUsers}}<option value="{{id}}">{{label}}{{#if isGM}} (GM){{/if}}</option>{{/each}}
               </select>
             </label>
             <label>Кому
               <select id="forge-progress-copy-to">
-                {{#each progressPlayers}}<option value="{{id}}">{{label}}</option>{{/each}}
+                {{#each progressUsers}}<option value="{{id}}">{{label}}{{#if isGM}} (GM){{/if}}</option>{{/each}}
               </select>
             </label>
-            <button id="forge-progress-copy-btn" type="button">Скопировать весь прогресс</button>
-            <p class="forge-editor-help">Копируются открытия всех материалов. Исходный профиль не изменяется.</p>
+            <label>Какие сетки копировать
+              <select id="forge-progress-copy-material">
+                {{#each materials}}<option value="{{id}}">{{label}}</option>{{/each}}
+                <option value="all">Все материалы</option>
+              </select>
+            </label>
+            <button id="forge-progress-copy-btn" type="button">Скопировать выбранные сетки</button>
+            <p class="forge-editor-help">При копировании одного материала остальные открытия целевого профиля сохраняются. «Все материалы» заменяет весь прогресс целевого профиля.</p>
           </section>
         </div>
       </section>
