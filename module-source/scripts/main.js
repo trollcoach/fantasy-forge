@@ -1407,6 +1407,28 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     const materialSelect = this.element.querySelector("#forge-material-select");
     const itemSelect = this.element.querySelector("#forge-item-select");
+    const viewUserSelect = this.element.querySelector("#forge-gm-view-user");
+    if (viewUserSelect && isCurrentAuthority()) {
+      viewUserSelect.value = this._viewUserId || game.user.id;
+      viewUserSelect.onchange = async () => {
+        const selected = normalizeUserId(viewUserSelect.value);
+        if (!selected || !game.users?.get(selected)) return;
+        this._viewUserId = selected;
+        this.constructor.gmViewUserId = selected;
+        this._gmRevealAll = false;
+        this._edit = false;
+        this._progressBrushEnabled = false;
+        this._progressStroke = null;
+        const map = await ensurePrivateGrid();
+        this.constructor.updateSharedState(getStoredPublicState(selected, map));
+        this._draw(canvas);
+        this._updateLabels();
+        const progressBrushButton = this.element.querySelector("#forge-progress-brush-mode-btn");
+        if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
+        const progressAction = this.element.querySelector("#forge-progress-brush-action");
+        if (progressAction) progressAction.disabled = false;
+      };
+    }
     if (materialSelect) {
       materialSelect.value = this._material || MATERIALS[0].id;
       materialSelect.onchange = () => {
