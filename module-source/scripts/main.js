@@ -2731,7 +2731,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const toolDeleteButton = editor.querySelector("#forge-custom-tool-delete");
     let toolPatternDraft = [];
 
-    const renderCustomToolEditor = selectedId => {
+    const renderCustomToolEditor = (selectedId, preserveDraft = false) => {
       if (!toolSelect || !toolPatternGrid) return;
       const data = getForgeCraftingData();
       const tools = data.tools;
@@ -2746,7 +2746,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       toolSelect.value = selected.id;
       if (toolNameInput) toolNameInput.value = selected.name;
       if (toolDescriptionInput) toolDescriptionInput.value = selected.description || "";
-      toolPatternDraft = normalizeToolPattern(selected.pattern);
+      if (!preserveDraft) toolPatternDraft = normalizeToolPattern(selected.pattern);
+      toolPatternDraft = normalizeToolPattern(toolPatternDraft);
       const enabled = new Set(toolPatternDraft.map(([x, y]) => x + "," + y));
       toolPatternGrid.replaceChildren();
       for (let y = -TOOL_PATTERN_RADIUS; y <= TOOL_PATTERN_RADIUS; y++) {
@@ -2767,7 +2768,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
             if (next.has(key)) next.delete(key);
             else next.add(key);
             toolPatternDraft = [...next].map(entry => entry.split(",").map(Number));
-            renderCustomToolEditor(toolSelect.value);
+            renderCustomToolEditor(toolSelect.value, true);
           };
           toolPatternGrid.append(cell);
         }
