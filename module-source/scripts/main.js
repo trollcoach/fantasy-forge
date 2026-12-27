@@ -993,7 +993,7 @@ function replaceMaterialGrid(privateMap, materialId, options = {}) {
 function applyGenerationPreviewOverrides(privateMap, materialId, rawOverrides) {
   if (!privateMap || !getMaterial(materialId) || !isPlainObject(rawOverrides)) return privateMap;
   const entries = Object.entries(rawOverrides).filter(([key, colorIndex]) => {
-    const match = /^(\\d{1,3}),(\\d{1,3})$/.exec(key);
+    const match = /^(\d{1,3}),(\d{1,3})$/.exec(key);
     return Boolean(match && Number(match[1]) < GRID_SIZE && Number(match[2]) < GRID_SIZE &&
       Number.isInteger(colorIndex));
   });
