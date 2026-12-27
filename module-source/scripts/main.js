@@ -4363,7 +4363,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.oncontextmenu = async event => {
       if (event.button !== 2) return;
       const view = this.constructor.viewState.get(this);
-      if (isCurrentAuthority() && (this._edit || this._progressBrushEnabled || this._generationPreviewVisible)) {
+      if (isCurrentAuthority() && (this._edit || this._progressBrushEnabled ||
+          this._generationPreviewVisible || this._gmToolTestEnabled)) {
         event.preventDefault();
         return;
       }
@@ -4393,7 +4394,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     canvas.onpointerdown = event => {
       const view = this.constructor.viewState.get(this);
       if (!view || event.isPrimary === false) return;
-      const brushNavigationMode = isCurrentAuthority() && (this._edit || this._progressBrushEnabled);
+      const brushNavigationMode = isCurrentAuthority() &&
+        (this._edit || this._progressBrushEnabled || this._generationPreviewVisible || this._gmToolTestEnabled);
       if (event.button === 2 && brushNavigationMode) {
         event.preventDefault();
         view.pointerId = event.pointerId;
@@ -4409,15 +4411,30 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         recordForgeDiagnostic("canvas_pan_started", {
           pointerType: event.pointerType || "mouse",
           button: "right",
-          brushMode: this._edit ? "color" : "progress",
+          brushMode: this._generationPreviewVisible ? "generation-preview" :
+            this._gmToolTestEnabled ? "tool-test" : this._edit ? "color" : "progress",
           materialId: this._material || MATERIALS[0].id,
           zoom: view.zoom
         }, "DEBUG");
         return;
       }
       if (event.button !== 0) return;
-      if (this._generationPreviewVisible) {
+      if (this._generationPreviewVisible && this._generationPreviewBrushEnabled) {
+        const cell = getCell(event);
+        if (!cell) return;
         event.preventDefault();
+        view.pointerId = event.pointerId;
+        view.previewPainting = true;
+        try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+        this._beginGenerationPreviewStroke(cell.x, cell.y);
+        return;
+      }
+      if (isCurrentAuthority() && this._gmToolTestEnabled) {
+        const cell = getCell(event);
+        if (!cell) return;
+        event.preventDefault();
+        this._gmToolTestCenter = cell;
+        this._drawGMToolTestOverlay();
         return;
       }
       if (isCurrentAuthority() && this._edit && this._gmRevealAll) {
@@ -4461,6 +4478,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const view = this.constructor.viewState.get(this);
       if (!view) return;
       if (view.pointerId != null && event.pointerId !== view.pointerId) return;
+      if (view.previewPainting && this._generationPreviewVisible && this._generationPreviewBrushEnabled) {
+        const cell = getCell(event);
+        if (cell) this._paintGenerationPreviewSegment(cell.x, cell.y);
+        return;
+      }
       if (view.brushPainting && isCurrentAuthority() && this._edit && this._gmRevealAll) {
         const cell = getCell(event);
         if (cell) this._paintBrushSegment(cell.x, cell.y);
@@ -4473,6 +4495,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
       if (!view.dragging) {
         const cell = getCell(event);
+        if (cell && isCurrentAuthority() && this._gmToolTestEnabled) {
+          const previous = this._gmToolTestCenter;
+          if (!previous || previous.x !== cell.x || previous.y !== cell.y) {
+            this._gmToolTestCenter = cell;
+            this._drawGMToolTestOverlay();
+          }
+          return;
+        }
         if (cell) {
           const key = cell.x + "," + cell.y;
           const cells = isCurrentAuthority() && this._gmRevealAll
@@ -4520,6 +4550,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       view.pointerId = null;
       if (!wasPointerUp) view.pan = false;
       canvas.classList.remove("ff-is-dragging");
+      if (view.previewPainting) {
+        view.previewPainting = false;
+        this._finishGenerationPreviewStroke();
+      }
       if (view.brushPainting) {
         view.brushPainting = false;
         this._finishBrushStroke();
@@ -4555,8 +4589,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     canvas.onclick = async event => {
       const view = this.constructor.viewState.get(this);
-      if (this._generationPreviewVisible) return;
-      if (view?.brushPainting || view?.progressPainting) return;
+      if (this._generationPreviewVisible || this._gmToolTestEnabled) return;
+      if (view?.brushPainting || view?.progressPainting || view?.previewPainting) return;
       if (isCurrentAuthority() && this._progressBrushEnabled) return;
       if (this._suppressNextCanvasClick) {
         this._suppressNextCanvasClick = false;
