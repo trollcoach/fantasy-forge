@@ -1223,7 +1223,7 @@ Hooks.once("init", () => {
   });
   game.settings.register(MODULE_ID, MAP_KEY, {
     name: "Приватная карта GM", scope: "client", config: false, type: Object,
-    default: { schemaVersion: PRIVATE_SCHEMA_VERSION, seed: "", overridesByMaterial: {}, progressSchemaVersion: 1, progressByUser: {} }
+    default: { schemaVersion: PRIVATE_SCHEMA_VERSION, seed: "", overridesByMaterial: {}, progressSchemaVersion: 0, progressByUser: {} }
   });
   game.settings.registerMenu(MODULE_ID, "openForge", {
     name: "Кузница", label: "Открыть кузницу",
