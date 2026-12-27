@@ -1066,16 +1066,17 @@ function getWorldUserIds() {
 function getStoredPublicState(userId = game.user?.id, privateMap = privateGridCache) {
   return buildUserProgressView(privateMap, userId);
 }
-async function persistPrivateProgressMap(nextMap) {
+async function persistPrivateMap(nextMap) {
   assertCurrentAuthority();
   if (!nextMap || !Number.isSafeInteger(nextMap.progressRevision) || nextMap.progressRevision < 0) {
-    throw new Error("Некорректная ревизия приватного прогресса.");
+    throw new Error("Некорректная ревизия приватной карты.");
   }
-  // Update the world marker first. If the private client write then fails,
-  // another GM will fail safely instead of regenerating and losing progress.
+  // A world-scoped marker lets a replacement active GM detect that their
+  // client-local private map is missing. Write it first and fail closed.
   await game.settings.set(MODULE_ID, STATE_KEY, {
     schemaVersion: 3,
-    revision: nextMap.progressRevision
+    revision: nextMap.progressRevision,
+    hasPrivateMap: true
   });
   await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
   privateGridCache = nextMap;
@@ -1095,7 +1096,7 @@ async function ensurePrivateGrid() {
     const legacyPublic = sanitizePublicState(legacyWorldState);
     const legacyHasReveals = countOpenedCells(legacyPublic) > 0;
     const privateHasProgress = Object.keys(normalizeProgressByUser(rawMap?.progressByUser)).length > 0;
-    const sharedProgressMarker = Number(legacyWorldState?.revision) > 0;
+    const sharedProgressMarker = Number(legacyWorldState?.revision) > 0 || legacyWorldState?.hasPrivateMap === true;
 
     // Never invent a replacement hidden grid when prior discoveries or player
     // progress exist but the current GM client has lost its private map seed.
@@ -1118,9 +1119,16 @@ async function ensurePrivateGrid() {
     // The old world-scoped setting contained the formerly shared discoveries.
     // Once copied into the GM-private map, clear the public payload and retain
     // only a revision marker so other clients cannot inspect another player's progress.
-    const compactWorldState = { schemaVersion: 3, revision: migrated.progressRevision };
+    const compactWorldState = {
+      schemaVersion: 3,
+      revision: migrated.progressRevision,
+      hasPrivateMap: true
+    };
     if (JSON.stringify(legacyWorldState ?? {}) !== JSON.stringify(compactWorldState)) {
       await game.settings.set(MODULE_ID, STATE_KEY, compactWorldState);
+      await game.settings.set(MODULE_ID, MAP_KEY, migrated);
+    } else if (JSON.stringify(rawMap ?? {}) !== JSON.stringify(migrated)) {
+      await game.settings.set(MODULE_ID, MAP_KEY, migrated);
     }
     privateGridCache = migrated;
     return privateGridCache;
@@ -1191,7 +1199,7 @@ async function updateUserProgressNow(payload, requester) {
   const result = setUserProgressCells(privateMap, targetUserId, materialId, [index], action);
   if (!result.changed) return buildUserProgressView(privateMap, targetUserId);
 
-  await persistPrivateProgressMap(result.map);
+  await persistPrivateMap(result.map);
   const view = buildUserProgressView(privateGridCache, targetUserId);
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
@@ -2046,9 +2054,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const nextMap = replacement.map;
         const gridDefinitionChanged = replacement.changed;
 
-        await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
+        await persistPrivateMap(nextMap);
         await game.settings.set(MODULE_ID, SEED_KEY, seed);
-        privateGridCache = nextMap;
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
@@ -2140,8 +2147,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (resetOpened && nextMap.progressRevision !== previousMap.progressRevision) {
           await persistPrivateProgressMap(nextMap);
         } else {
-          await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
-          privateGridCache = nextMap;
+          await persistPrivateMap(nextMap);
         }
         await game.settings.set(MODULE_ID, SEED_KEY, pattern.seed);
         this._gmGridCache = null;
@@ -2692,8 +2698,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
             [stroke.materialId]: stroke.map.overridesByMaterial?.[stroke.materialId] ?? {}
           }
         }, getMaterialSeed(latest, stroke.materialId));
-        await game.settings.set(MODULE_ID, MAP_KEY, merged);
-        privateGridCache = merged;
+        await persistPrivateMap(merged);
         return merged;
       });
       this._gmGridCache = null;
