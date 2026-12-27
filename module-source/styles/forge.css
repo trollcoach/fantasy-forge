@@ -800,31 +800,38 @@
   background: var(--ff-panel);
 }
 .fantasy-forge .ff-tab-nav {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
   align-items: stretch;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
-  padding: 5px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  padding: 6px;
+  overflow: visible;
   border-bottom: 1px solid var(--ff-border);
-  scrollbar-width: thin;
 }
 .fantasy-forge .ff-tab-nav .item {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  min-height: 34px;
-  padding: 6px 9px;
+  gap: 5px;
+  min-width: 0;
+  min-height: 36px;
+  width: 100%;
+  padding: 6px 5px;
   border: 1px solid transparent;
   border-radius: 5px;
   color: var(--ff-muted);
-  font-size: .78rem;
-  white-space: nowrap;
+  font-size: .76rem;
+  line-height: 1.15;
+  white-space: normal;
+  text-align: center;
   cursor: pointer;
 }
+.fantasy-forge .ff-tab-nav .item span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fantasy-forge .ff-tab-nav .item[hidden] { display: none; }
 .fantasy-forge .ff-tab-nav .item.active {
   border-color: var(--ff-border);
   background: var(--ff-panel-raised);
