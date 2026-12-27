@@ -1839,7 +1839,9 @@ async function downloadDiagnosticsBundle(app = null) {
     const clientCount = isWorldBundle ? bundle.summary.collectedClients : 1;
     ui.notifications.info(
       isWorldBundle
-        ? "Диагностика скачана: " + clientCount + " клиентов, " + entryCount + " записей."
+        ? "Диагностика скачана: " + clientCount + " клиентов собрано, " +
+          bundle.summary.offlineClients + " offline, " + bundle.summary.unavailableClients +
+          " не ответили; " + entryCount + " записей."
         : "Диагностика скачана: " + entryCount + " записей."
     );
     recordForgeDiagnostic("diagnostics_exported", {
