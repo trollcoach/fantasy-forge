@@ -1078,3 +1078,5 @@
   .fantasy-forge .ff-icon-action,
   .fantasy-forge .ff-primary-button { transition: color .12s ease, border-color .12s ease, background-color .12s ease; }
 }
+
+.fantasy-forge .ff-scene-image-layer img[hidden] { display: none !important; }
