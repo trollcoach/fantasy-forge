@@ -1282,7 +1282,8 @@ function getSquareGridGeometry(width, height) {
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
-  static sharedState = { schemaVersion: 2, revision: 0, openedByMaterial: {} };
+  static sharedState = { schemaVersion: 3, revision: 0, userId: "", openedByMaterial: {} };
+  static gmViewUserId = null;
   static viewState = new WeakMap();
   static DEFAULT_OPTIONS = {
     id: "fantasy-forge-grid",
@@ -1293,10 +1294,14 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static PARTS = { main: { template: "modules/fantasy-forge/templates/grid.hbs" } };
 
   static updateSharedState(rawState) {
-    const previous = this.sharedState ?? { openedByMaterial: {} };
+    const previous = this.sharedState ?? { userId: "", openedByMaterial: {} };
     const next = sanitizePublicState(rawState);
+    if (isCurrentAuthority() && this.gmViewUserId && next.userId && next.userId !== this.gmViewUserId) {
+      return 0;
+    }
+    const userChanged = previous.userId !== next.userId;
     const changedCells = [];
-    let removedCells = false;
+    let removedCells = userChanged;
 
     // Identify changed cells once. A normal click redraws only one cell;
     // bulk resets/updates fall back to a full repaint.
@@ -1334,7 +1339,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const relevant = changedCells
         .filter(change => change.materialId === materialId)
         .map(change => change.cell);
-      if (!removedCells && changedCells.length <= 64) {
+      if (!userChanged && !removedCells && changedCells.length <= 64) {
         if (relevant.length) app._drawCells(relevant);
         app._updateLabels();
       } else {
@@ -1348,16 +1353,34 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   async _prepareContext() {
     let privateMapAvailable = false;
+    let progressUsers = [];
+    let progressPlayers = [];
     if (isCurrentAuthority()) {
       try {
-        await ensurePrivateGrid();
+        const map = await ensurePrivateGrid();
         privateMapAvailable = true;
-        this.constructor.updateSharedState(getStoredPublicState());
+        const users = game.users?.contents
+          ? Array.from(game.users.contents)
+          : game.users ? Array.from(game.users) : [];
+        const eligible = users.filter(user => user && !user.isBanned);
+        progressUsers = eligible.map(user => ({
+          id: user.id,
+          label: user.name || user.id,
+          isGM: Boolean(user.isGM)
+        }));
+        progressPlayers = progressUsers.filter(user => !user.isGM);
+        const selectedStillExists = eligible.some(user => user.id === this._viewUserId);
+        if (!selectedStillExists) this._viewUserId = game.user.id;
+        this._viewUserId = normalizeUserId(this._viewUserId) || game.user.id;
+        this.constructor.gmViewUserId = this._viewUserId;
+        this.constructor.updateSharedState(getStoredPublicState(this._viewUserId, map));
       } catch (error) {
         notifyPrivateGridError(error);
-        this.constructor.updateSharedState(getStoredPublicState());
+        this._viewUserId = this._viewUserId || game.user.id;
+        this.constructor.gmViewUserId = this._viewUserId;
       }
     } else {
+      this._viewUserId = game.user?.id;
       try { await refreshPublicState(); }
       catch (error) { console.warn("[Fantasy Forge] Could not fetch shared state.", error); }
     }
@@ -1367,7 +1390,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       openedCount: Object.keys(this._opened()).length,
       isGM: Boolean(game.user?.isGM),
       isActiveGM: isCurrentAuthority(),
-      privateMapAvailable
+      privateMapAvailable,
+      progressUsers,
+      progressPlayers,
+      viewedUserId: this._viewUserId
     };
   }
 
