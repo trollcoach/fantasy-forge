@@ -2,6 +2,14 @@
 
 Current package target: Foundry VTT 14.371.
 
+## v0.3.1 — workspace tab navigation hotfix
+
+- Route workspace tab clicks through the documented ApplicationV2 `changeTab(tab, group, {event, navElement})` API.
+- Reconcile the active tab state, navigation classes, ARIA state and visible panel after every selection so the sidebar remains usable if delegated native tab discovery misses a nested panel.
+- Hide navigation entries that have no rendered panel for the current role or GM private-map state.
+- Change the tab bar to a responsive grid so all section names remain visible instead of being clipped by a horizontal scroller.
+- Add regression coverage for tab invocation, panel visibility and unavailable role-specific tabs. The existing persistent canvas and engine state are not recreated by tab changes.
+
 ## v0.3.0 — layered workspace UI
 
 - Replaced the nested GM-tools page with a task-oriented workspace: persistent grid plus native ApplicationV2 tabs for grid, constructor, players, tools, rules, and player progress.

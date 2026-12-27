@@ -3723,6 +3723,58 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
   }
 
+  _applyWorkspaceTabPresentation(tabId, group, navElement = null) {
+    const root = this.element?.querySelector?.(".forge-grid-shell");
+    if (!root || !tabId || !group) return false;
+
+    const panels = Array.from(root.querySelectorAll?.(".ff-tab-panel[data-group][data-tab]") ?? [])
+      .filter(panel => panel.dataset?.group === group);
+    const activePanel = panels.find(panel => panel.dataset?.tab === tabId);
+    const nav = navElement || root.querySelector?.(".ff-tab-nav");
+    const navItems = Array.from(nav?.querySelectorAll?.(".item[data-tab]") ?? []);
+    const availableTabs = new Set(panels.map(panel => panel.dataset.tab));
+
+    // Do not leave dead navigation links visible when a role has no matching panel.
+    for (const item of navItems) {
+      const available = availableTabs.has(item.dataset?.tab);
+      item.hidden = !available;
+      item.setAttribute?.("aria-disabled", String(!available));
+    }
+    if (!activePanel) {
+      recordForgeDiagnostic("ui_workspace_tab_panel_missing", { group, tab: tabId }, "WARN");
+      return false;
+    }
+
+    nav?.setAttribute?.("role", "tablist");
+    for (const item of navItems) {
+      const isActive = item.dataset?.tab === tabId && availableTabs.has(tabId);
+      item.classList?.toggle("active", isActive);
+      item.setAttribute?.("role", "tab");
+      item.setAttribute?.("aria-selected", String(isActive));
+      item.setAttribute?.("tabindex", isActive ? "0" : "-1");
+    }
+
+    for (const panel of panels) {
+      const isActive = panel === activePanel;
+      panel.classList?.toggle("active", isActive);
+      panel.hidden = !isActive;
+      panel.setAttribute?.("role", "tabpanel");
+      panel.setAttribute?.("aria-hidden", String(!isActive));
+    }
+
+    // ApplicationV2 owns the state object; keep its public tabGroups view aligned
+    // with the panel classes, including the compatibility fallback below.
+    try {
+      if (!this.tabGroups || typeof this.tabGroups !== "object") this.tabGroups = {};
+      this.tabGroups[group] = tabId;
+    } catch (error) {
+      recordForgeDiagnostic("ui_workspace_tab_state_sync_failed", {
+        group, tab: tabId, message: error?.message || String(error)
+      }, "WARN");
+    }
+    return true;
+  }
+
   _bindWorkspaceFeedback() {
     const root = this.element?.querySelector?.(".forge-grid-shell");
     if (!root || this._ffFeedbackRoot === root) return;
@@ -3730,15 +3782,53 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this._ffFeedbackRoot.removeEventListener("click", this._ffFeedbackHandler, true);
     }
     this._ffFeedbackRoot = root;
+
+    const nav = root.querySelector?.(".ff-tab-nav");
+    const group = nav?.dataset?.group || "workspace";
+    const initialTab = this.tabGroups?.[group] || this.constructor.TABS?.[group]?.initial || "grid";
+    this._applyWorkspaceTabPresentation(initialTab, group, nav);
+
     this._ffFeedbackHandler = event => {
-      const target = event.target?.closest?.("button, [role='button'], .ff-tab-nav .item");
+      const tabTarget = event.target?.closest?.(".ff-tab-nav .item[data-tab]");
+      const target = tabTarget || event.target?.closest?.("button, [role='button']");
       if (!target || !root.contains(target)) return;
-      const type = target.dataset.ffFeedback || (target.matches(".ff-tab-nav .item") ? "tab" : "action");
-      const action = target.dataset.ffAction || target.id || target.dataset.tab || target.getAttribute("aria-label") || "";
+
+      const isTab = Boolean(tabTarget);
+      const type = isTab ? "tab" : (target.dataset.ffFeedback || "action");
+      const action = target.dataset.ffAction || target.id || target.dataset.tab || target.getAttribute?.("aria-label") || "";
       emitForgeUIFeedback(type, { action });
-      if (type === "tab") {
-        recordForgeDiagnostic("ui_workspace_tab_selected", { tab: target.dataset.tab || "" });
+      if (!isTab) return;
+
+      const tabId = String(tabTarget.dataset?.tab || "");
+      const tabNav = tabTarget.closest?.(".ff-tab-nav") || nav;
+      const tabGroup = tabNav?.dataset?.group || group;
+      recordForgeDiagnostic("ui_workspace_tab_clicked", { tab: tabId, group: tabGroup });
+
+      let nativeChangeInvoked = false;
+      try {
+        if (typeof this.changeTab === "function") {
+          // Explicit navElement matters when an Application has nested panel wrappers
+          // and more than one tab group is declared in its static configuration.
+          this.changeTab(tabId, tabGroup, { event, navElement: tabNav, force: true });
+          nativeChangeInvoked = true;
+        }
+      } catch (error) {
+        recordForgeDiagnostic("ui_workspace_tab_native_change_failed", {
+          tab: tabId, group: tabGroup, message: error?.message || String(error)
+        }, "WARN");
       }
+
+      // Keep native ApplicationV2 navigation as the primary path, then reconcile
+      // the visible panels and tabGroups state. This also covers markup variations
+      // where Foundry's delegated tab handler cannot resolve the intended panel.
+      const applied = this._applyWorkspaceTabPresentation(tabId, tabGroup, tabNav);
+      recordForgeDiagnostic(applied ? "ui_workspace_tab_changed" : "ui_workspace_tab_unavailable", {
+        tab: tabId,
+        group: tabGroup,
+        activeTab: this.tabGroups?.[tabGroup] ?? null,
+        nativeChangeInvoked,
+        panelVisible: applied
+      }, applied ? "INFO" : "WARN");
     };
     root.addEventListener("click", this._ffFeedbackHandler, true);
   }
