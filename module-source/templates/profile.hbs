@@ -37,6 +37,12 @@
     </div>
     <div class="ff-profile-stat-columns">
       <div>
+        <h4>Время работы</h4>
+        <div class="ff-profile-stat-row"><span>Всего</span><strong>{{totalDurationLabel}}</strong></div>
+        <div class="ff-profile-stat-row"><span>В среднем на ковку</span><strong>{{averageDurationLabel}}</strong></div>
+        <div class="ff-profile-stat-row"><span>Последняя ковка</span><strong>{{lastCraftAt}}</strong></div>
+      </div>
+      <div>
         <h4>По материалам</h4>
         {{#each materials}}<div class="ff-profile-stat-row"><span>{{label}}</span><strong>{{count}}</strong></div>{{/each}}
       </div>
