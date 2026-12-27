@@ -135,6 +135,7 @@ function createRuntimeHarness() {
   const settings = new Map();
   const socketEvents = [];
   const socketListeners = new Map();
+  const savedFiles = [];
   const gm = { id: "gm-1", active: true, isGM: true, isBanned: false };
   const player = { id: "player-1", active: true, isGM: false, isBanned: false };
   users.set(gm.id, gm);
@@ -187,6 +188,11 @@ function createRuntimeHarness() {
           ApplicationV2: class ApplicationV2 {},
           HandlebarsApplicationMixin: Base => Base
         }
+      },
+      utils: {
+        saveDataToFile(data, type, filename) {
+          savedFiles.push({ data, type, filename });
+        }
       }
     },
     game,
@@ -195,7 +201,10 @@ function createRuntimeHarness() {
       clearTimeout,
       setInterval,
       clearInterval,
-      devicePixelRatio: 1
+      devicePixelRatio: 1,
+      navigator: { userAgent: "Fantasy Forge regression harness", language: "ru-RU" },
+      innerWidth: 1400,
+      innerHeight: 900
     },
     ui: { notifications: { error() {}, warn() {}, info() {} }, windows: {} },
     console,
@@ -212,6 +221,7 @@ function createRuntimeHarness() {
     game,
     settings,
     socketEvents,
+    savedFiles,
     ui: sandbox.ui,
     async start() {
       await onceHandlers.get("init")();
