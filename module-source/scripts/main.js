@@ -2075,25 +2075,41 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
 
       const resetOpened = Boolean(resetOpenedInput.checked);
-
       try {
-        const oldMap = await ensurePrivateGrid();
-        const openedCount = countAllProgressCells(oldMap, targetMaterialId);
-        if (resetOpened && openedCount > 0) {
-          const confirmed = window.confirm(
-            "Закрыть " + openedCount + " открытых клеток у всех игроков для материала «" +
-            getMaterial(targetMaterialId).label + "»? Остальные материалы не изменятся."
-          );
-          if (!confirmed) return;
-        }
-        const replacement = replaceMaterialGrid(oldMap, targetMaterialId, {
-          seed, generation: settings, palette, colorNames: getDraftColorNames()
-        });
-        const nextMap = replacement.map;
-        const gridDefinitionChanged = replacement.changed;
+        // Grid replacement and progress reset are one serialized transaction.
+        // This prevents a player's reveal from being overwritten by a stale map
+        // snapshot while the GM is generating or applying a new material grid.
+        const result = await enqueueProgressOperation(async () => {
+          const oldMap = await ensurePrivateGrid();
+          const openedCount = countAllProgressCells(oldMap, targetMaterialId);
+          if (resetOpened && openedCount > 0) {
+            const confirmed = window.confirm(
+              "Закрыть " + openedCount + " открытых клеток у всех игроков для материала «" +
+              getMaterial(targetMaterialId).label + "»? Остальные материалы не изменятся."
+            );
+            if (!confirmed) return null;
+          }
 
-        await persistPrivateMap(nextMap);
-        await game.settings.set(MODULE_ID, SEED_KEY, seed);
+          const replacement = replaceMaterialGrid(oldMap, targetMaterialId, {
+            seed, generation: settings, palette, colorNames: getDraftColorNames()
+          });
+          let nextMap = replacement.map;
+          if (resetOpened) {
+            nextMap = resetUserProgressForMaterial(nextMap, targetMaterialId).map;
+          }
+
+          // Persist the replacement and optional reset together, exactly once.
+          await persistPrivateMap(nextMap);
+          await game.settings.set(MODULE_ID, SEED_KEY, seed);
+          return {
+            map: nextMap,
+            gridDefinitionChanged: replacement.changed,
+            openedCount
+          };
+        });
+        if (!result) return;
+
+        privateGridCache = result.map;
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
@@ -2105,29 +2121,21 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         showGridButton.textContent = "Показать всю сетку GM";
         brushModeButton.textContent = "Кисть ВЫКЛ";
 
-        if (resetOpened) {
-          const reset = resetUserProgressForMaterial(privateGridCache, targetMaterialId);
-          if (reset.changed) {
-            await persistPrivateMap(reset.map);
-          }
-        }
-        const nextView = getStoredPublicState(this._viewUserId || game.user.id, privateGridCache);
+        const nextView = getStoredPublicState(this._viewUserId || game.user.id, result.map);
         this.constructor.updateSharedState(nextView);
-        // All connected clients refresh their own profile; hidden player data is
-        // never sent in this invalidation message.
         broadcastGridChanged();
 
         this._draw(this.element.querySelector("#forge-grid-canvas"));
         updateLibraryList();
         renderPreview();
         ui.notifications.info(resetOpened
-          ? "Новая сетка материала создана. Все открытые клетки этого материала закрыты."
-          : gridDefinitionChanged
+          ? "Новая сетка материала создана. Открытия этого материала сброшены у всех игроков."
+          : result.gridDefinitionChanged
             ? "Новая сетка материала создана. Ранее открытые клетки сохранены, их результаты обновлены."
             : "Настройки сетки сохранены. Существующие открытия и ручные правки сохранены.");
       } catch (error) {
         console.error("[Fantasy Forge] Private grid regeneration failed.", error);
-        ui.notifications.error("Не удалось пересоздать скрытую сетку.");
+        ui.notifications.error(error?.message || "Не удалось пересоздать скрытую сетку.");
       }
     };
 
@@ -2163,51 +2171,58 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         loadPatternIntoPreview(pattern);
         return ui.notifications.info("Предпросмотр паттерна загружен. Проверь его и нажми копирование ещё раз.");
       }
+
       const resetOpened = Boolean(resetOpenedInput.checked);
-      const beforeApplyMap = await ensurePrivateGrid();
-      const openedCount = countAllProgressCells(beforeApplyMap, targetMaterialId);
-      const resetText = resetOpened && openedCount
-        ? " Будут закрыты " + openedCount + " открытых клеток у всех игроков для этого материала."
-        : " Прогресс всех игроков останется прежним.";
-      const confirmed = window.confirm(
-        "Скопировать паттерн «" + pattern.name + "» в сетку «" +
-        getMaterial(targetMaterialId).label + "»? Seed и ручные изменения этой сетки будут заменены." + resetText
-      );
-      if (!confirmed) return;
       try {
-        const previousMap = await ensurePrivateGrid();
-        let nextMap = applyLibraryPatternToMaterial(previousMap, pattern, targetMaterialId);
-        const gridDefinitionChanged = !sameMaterialGridDefinition(previousMap, nextMap, targetMaterialId);
-        if (resetOpened) {
-          const reset = resetUserProgressForMaterial(nextMap, targetMaterialId);
-          nextMap = reset.map;
-        }
-        if (resetOpened && nextMap.progressRevision !== previousMap.progressRevision) {
+        const result = await enqueueProgressOperation(async () => {
+          const previousMap = await ensurePrivateGrid();
+          const openedCount = countAllProgressCells(previousMap, targetMaterialId);
+          const resetText = resetOpened && openedCount
+            ? " Будут закрыты " + openedCount + " открытых клеток у всех игроков для этого материала."
+            : " Прогресс всех игроков останется прежним.";
+          const confirmed = window.confirm(
+            "Скопировать паттерн «" + pattern.name + "» в сетку «" +
+            getMaterial(targetMaterialId).label + "»? Seed и ручные изменения этой сетки будут заменены." + resetText
+          );
+          if (!confirmed) return null;
+
+          let nextMap = applyLibraryPatternToMaterial(previousMap, pattern, targetMaterialId);
+          if (resetOpened) {
+            nextMap = resetUserProgressForMaterial(nextMap, targetMaterialId).map;
+          }
+
+          // Progress reset and pattern application must never be split across
+          // writes: players either see the old state or the complete new state.
           await persistPrivateMap(nextMap);
-        } else {
-          await persistPrivateMap(nextMap);
-        }
-        await game.settings.set(MODULE_ID, SEED_KEY, pattern.seed);
+          await game.settings.set(MODULE_ID, SEED_KEY, pattern.seed);
+          return { map: nextMap, openedCount };
+        });
+        if (!result) return;
+
+        privateGridCache = result.map;
         this._gmGridCache = null;
         this._gmRevealAll = false;
         this._edit = false;
         this._progressBrushEnabled = false;
         this._progressStroke = null;
-        const nextView = getStoredPublicState(this._viewUserId || game.user.id, nextMap);
+        const nextView = getStoredPublicState(this._viewUserId || game.user.id, result.map);
         this.constructor.updateSharedState(nextView);
         broadcastGridChanged();
-        setEditorToMaterial(nextMap, true);
+        setEditorToMaterial(result.map, true);
         showGridButton.textContent = "Показать всю сетку GM";
         brushModeButton.textContent = "Кисть ВЫКЛ";
+        if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
         this._draw(this.element.querySelector("#forge-grid-canvas"));
         updateLibraryList(pattern.id);
         renderPreview();
-        ui.notifications.info("Паттерн скопирован в сетку «" + getMaterial(targetMaterialId).label + "»." + (resetOpened && openedCount ? " Открытия этого материала сброшены." : ""));
+        ui.notifications.info("Паттерн скопирован в сетку «" + getMaterial(targetMaterialId).label + "»." +
+          (resetOpened && result.openedCount ? " Открытия этого материала сброшены у всех игроков." : ""));
       } catch (error) {
         console.error("[Fantasy Forge] Pattern library apply failed.", error);
         ui.notifications.error(error?.message || "Не удалось применить паттерн.");
       }
     };
+
     libraryDeleteButton.onclick = async () => {
       const pattern = findSelectedPattern();
       if (!pattern) return;
