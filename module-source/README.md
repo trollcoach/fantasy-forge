@@ -113,3 +113,9 @@ The seed-generation and pattern-library reset checkbox is scoped to the currentl
 - Diagnostic serialization bounds the buffer and redacts seed values, tokens, passwords, private map data and per-user progress arrays. The export collects this browser client only; server terminal logs and other users' separate browser consoles are not accessible to a page.
 - Regression tests cover GM-only versus GM+players writes, mass close, overlay union counts, GM overlay refresh for another player's profile, diagnostic redaction, direct redraw wiring and one-click generation.
 
+## v0.2.18 — non-active GM scope consistency
+
+- GM click payloads now carry the persisted world open-scope setting even when that GM client is not the active request handler.
+- The active GM query handler falls back to the world setting when an authenticated GM request omits a scope, so multiple GM clients consistently apply GM-only or GM+players behavior.
+- Add an integration regression test for a non-active GM opening a cell while the world scope is set to all profiles.
+
