@@ -1111,25 +1111,20 @@ async function ensurePrivateGrid() {
     const seed = mapSeed || savedSeed || normalizeSeed(makeSeed());
     let migrated = normalizePrivateMap(rawMap, seed);
     migrated = migrateLegacySharedProgress(migrated, legacyWorldState, getWorldUserIds());
-    if (JSON.stringify(rawMap ?? {}) !== JSON.stringify(migrated)) {
-      await game.settings.set(MODULE_ID, MAP_KEY, migrated);
-    }
     if (savedSeed !== seed) await game.settings.set(MODULE_ID, SEED_KEY, seed);
 
     // The old world-scoped setting contained the formerly shared discoveries.
-    // Once copied into the GM-private map, clear the public payload and retain
-    // only a revision marker so other clients cannot inspect another player's progress.
+    // Persist the handover marker before the client-local data so a failure
+    // cannot make another GM believe that no private map has ever existed.
     const compactWorldState = {
       schemaVersion: 3,
       revision: migrated.progressRevision,
       hasPrivateMap: true
     };
-    if (JSON.stringify(legacyWorldState ?? {}) !== JSON.stringify(compactWorldState)) {
-      await game.settings.set(MODULE_ID, STATE_KEY, compactWorldState);
-      await game.settings.set(MODULE_ID, MAP_KEY, migrated);
-    } else if (JSON.stringify(rawMap ?? {}) !== JSON.stringify(migrated)) {
-      await game.settings.set(MODULE_ID, MAP_KEY, migrated);
-    }
+    const worldStateChanged = JSON.stringify(legacyWorldState ?? {}) !== JSON.stringify(compactWorldState);
+    const privateMapChanged = JSON.stringify(rawMap ?? {}) !== JSON.stringify(migrated);
+    if (worldStateChanged) await game.settings.set(MODULE_ID, STATE_KEY, compactWorldState);
+    if (privateMapChanged) await game.settings.set(MODULE_ID, MAP_KEY, migrated);
     privateGridCache = migrated;
     return privateGridCache;
   })();
@@ -1232,7 +1227,7 @@ async function saveUserProgressCells(userId, materialId, indices, action = "open
   const privateMap = await ensurePrivateGrid();
   const result = setUserProgressCells(privateMap, targetId, materialId, indices, action);
   if (!result.changed) return buildUserProgressView(privateMap, targetId);
-  await persistPrivateProgressMap(result.map);
+  await persistPrivateMap(result.map);
   const view = buildUserProgressView(privateGridCache, targetId);
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
@@ -1628,8 +1623,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const previousUsed = usedColorIndicesCache.map === current && usedColorIndicesCache.materialId === materialId()
           ? usedColorIndicesCache.indices : null;
         const nextMap = setMaterialColorName(current, materialId(), index, name);
-        await game.settings.set(MODULE_ID, MAP_KEY, nextMap);
-        privateGridCache = nextMap;
+        await persistPrivateMap(nextMap);
         if (previousUsed) {
           usedColorIndicesCache = { map: nextMap, materialId: materialId(), indices: previousUsed };
         } else {
