@@ -1139,7 +1139,7 @@ function getWorldUserIds() {
   return getWorldUsers().filter(user => user && !user.isBanned).map(user => user.id).filter(Boolean);
 }
 function getProgressScopeUserIds(scope) {
-  const users = getWorldUsers().filter(user => user && user.active !== false && !user.isBanned);
+  const users = getWorldUsers().filter(user => user && !user.isBanned);
   const selected = scope === "all"
     ? users
     : users.filter(user => user.isGM);
@@ -1294,26 +1294,38 @@ async function updateUserProgressNow(payload, requester) {
   }
   if (!user.isGM && action !== "open") throw new Error("Игрок может только открывать клетки своего прогресса.");
 
-  // A player's identity always comes from Foundry's authenticated query sender.
-  // Only an authenticated GM may select another user's profile.
-  const targetUserId = user.isGM ? normalizeUserId(payload.userId) || user.id : user.id;
-  const target = game.users?.get(targetUserId);
-  if (!target || target.isBanned) throw new Error("Выбранный профиль игрока недоступен.");
-
+  // Player identity always comes from Foundry's authenticated query sender.
+  // A GM can apply the same cell action to every GM profile or every world user.
   const privateMap = await ensurePrivateGrid();
   const index = y * GRID_SIZE + x;
-  const result = setUserProgressCells(privateMap, targetUserId, materialId, [index], action);
-  if (!result.changed) return buildUserProgressView(privateMap, targetUserId);
+  const scope = user.isGM ? (payload.scope === "all" ? "all" : "gm") : "self";
+  const targetUserIds = user.isGM ? getProgressScopeUserIds(scope) : [user.id];
+  if (!targetUserIds.length) throw new Error("Не найдены профили для выбранного режима открытия.");
+
+  const result = user.isGM
+    ? setProgressForUsers(privateMap, targetUserIds, materialId, [index], action)
+    : setUserProgressCells(privateMap, user.id, materialId, [index], action);
+  const viewUserId = user.isGM ? user.id : user.id;
+  if (!result.changed) return buildUserProgressView(privateMap, viewUserId);
 
   await persistPrivateMap(result.map);
-  const view = buildUserProgressView(privateGridCache, targetUserId);
+  const view = buildUserProgressView(privateGridCache, viewUserId);
+  if (user.isGM) {
+    const app = Object.values(ui.windows ?? {}).find(entry => entry instanceof ForgeGridApp);
+    if (app) {
+      app._viewUserId = user.id;
+      const select = app.element?.querySelector("#forge-gm-view-user");
+      if (select) select.value = user.id;
+      ForgeGridApp.gmViewUserId = user.id;
+    }
+  }
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
 
   console.debug(
     "[Fantasy Forge] Cell " + action + ": " + materialId + " (" + x + ", " + y +
-    "); requester=" + user.id + "; target=" + targetUserId +
-    "; revision=" + privateGridCache.progressRevision
+    "); requester=" + user.id + "; scope=" + scope +
+    "; targets=" + targetUserIds.length + "; revision=" + privateGridCache.progressRevision
   );
   return view;
 }
@@ -1330,16 +1342,22 @@ function enqueueReveal(payload, requester) {
 function enqueueProgressCellChange(payload, requester) {
   return enqueueProgressOperation(() => updateUserProgressNow(payload, requester));
 }
-async function saveUserProgressCells(userId, materialId, indices, action = "open") {
+async function saveUserProgressCells(materialId, indices, action = "open", scope = "gm") {
   assertCurrentAuthority();
-  const targetId = normalizeUserId(userId);
-  const target = game.users?.get(targetId);
-  if (!target || target.isBanned) throw new Error("Выбранный профиль игрока недоступен.");
+  const targetUserIds = getProgressScopeUserIds(scope === "all" ? "all" : "gm");
+  if (!targetUserIds.length) throw new Error("Не найдены профили для изменения прогресса.");
   const privateMap = await ensurePrivateGrid();
-  const result = setUserProgressCells(privateMap, targetId, materialId, indices, action);
-  if (!result.changed) return buildUserProgressView(privateMap, targetId);
+  const result = setProgressForUsers(privateMap, targetUserIds, materialId, indices, action);
+  if (!result.changed) return buildUserProgressView(privateMap, game.user.id);
   await persistPrivateMap(result.map);
-  const view = buildUserProgressView(privateGridCache, targetId);
+  const app = Object.values(ui.windows ?? {}).find(entry => entry instanceof ForgeGridApp);
+  if (app) {
+    app._viewUserId = game.user.id;
+    const select = app.element?.querySelector("#forge-gm-view-user");
+    if (select) select.value = game.user.id;
+    ForgeGridApp.gmViewUserId = game.user.id;
+  }
+  const view = buildUserProgressView(privateGridCache, game.user.id);
   ForgeGridApp.updateSharedState(view);
   broadcastGridChanged();
   return view;
