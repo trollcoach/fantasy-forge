@@ -1690,6 +1690,15 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static updateSharedState(rawState) {
     const previous = this.sharedState ?? { userId: "", openedByMaterial: {} };
     const next = sanitizePublicState(rawState);
+    // A player's profile can change while the GM is looking at another profile.
+    // Refresh the all-player schematic first, then preserve the selected view.
+    if (isCurrentAuthority()) {
+      for (const app of Object.values(ui.windows ?? {})) {
+        if (app instanceof ForgeGridApp && app._showPlayersOverlay) {
+          app._refreshPlayerProgressOverlay();
+        }
+      }
+    }
     if (isCurrentAuthority() && this.gmViewUserId && next.userId && next.userId !== this.gmViewUserId) {
       return 0;
     }
@@ -2668,6 +2677,88 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return Math.round((view.oy + (geometry.originY + index * geometry.cellSize) * view.zoom) * dpr);
   }
 
+  _getVisibleCells() {
+    const activeMap = this._brushStroke?.map || privateGridCache;
+    if (isCurrentAuthority() && this._gmRevealAll && activeMap) {
+      const materialId = this._material || MATERIALS[0].id;
+      if (!this._gmGridCache || this._gmGridCache.map !== activeMap || this._gmGridCache.materialId !== materialId) {
+        this._gmGridCache = { map: activeMap, materialId, cells: buildPrivateGridSnapshot(activeMap, materialId) };
+      }
+      return this._gmGridCache.cells;
+    }
+    return this._opened();
+  }
+
+  _drawPlayerOverlayCell(context, left, top, right, bottom, playerCount) {
+    if (!playerCount || right <= left || bottom <= top) return;
+    const width = right - left, height = bottom - top;
+    context.fillStyle = "rgba(255, 170, 35, .28)";
+    context.fillRect(left, top, width, height);
+
+    // Diagonal hatching is deliberately schematic: it marks occupied cells
+    // without revealing the player's generated colour or cell result.
+    context.save();
+    context.beginPath();
+    context.rect(left, top, width, height);
+    context.clip();
+    context.strokeStyle = "rgba(255, 194, 92, .9)";
+    context.lineWidth = 1;
+    const spacing = Math.max(4, Math.floor(Math.min(width, height) / 2));
+    for (let offset = -height; offset < width; offset += spacing) {
+      context.beginPath();
+      context.moveTo(left + offset, bottom);
+      context.lineTo(left + offset + height, top);
+      context.stroke();
+    }
+    context.restore();
+    context.strokeStyle = "rgba(255, 188, 70, .98)";
+    context.lineWidth = 1.5;
+    context.strokeRect(left + .5, top + .5, Math.max(0, width - 1), Math.max(0, height - 1));
+    if (width >= 18 && height >= 18) {
+      context.fillStyle = "rgba(20, 17, 12, .9)";
+      context.font = "bold " + Math.max(9, Math.min(12, Math.floor(height * .55))) + "px sans-serif";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(String(playerCount), left + width / 2, top + height / 2);
+    }
+  }
+
+  _updatePlayerOverlayControl() {
+    const button = this.element?.querySelector("#forge-gm-player-overlay-btn");
+    const status = this.element?.querySelector("#forge-gm-player-overlay-count");
+    const count = Object.keys(this._playerProgressOverlayCounts ?? {}).length;
+    if (button) {
+      button.textContent = this._showPlayersOverlay ? "Скрыть открытия игроков" : "Показать открытия игроков";
+      button.setAttribute("aria-pressed", String(Boolean(this._showPlayersOverlay)));
+    }
+    if (status) {
+      status.textContent = this._showPlayersOverlay
+        ? "Схематично отмечено уникальных клеток: " + count
+        : "Открытия игроков: скрыты";
+    }
+  }
+
+  _refreshPlayerProgressOverlay() {
+    if (!isCurrentAuthority() || !this._showPlayersOverlay || !privateGridCache) return;
+    const materialId = this._material || MATERIALS[0].id;
+    const previous = this._playerProgressOverlayCounts ?? {};
+    const next = buildPlayersProgressOverlay(privateGridCache, materialId, getWorldUsers());
+    const changed = [];
+    const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+    for (const key of keys) {
+      if ((previous[key] ?? 0) === (next[key] ?? 0)) continue;
+      const match = /^(\d+),(\d+)$/.exec(key);
+      if (match) changed.push({ x: Number(match[1]), y: Number(match[2]) });
+    }
+    this._playerProgressOverlayCounts = next;
+    const canvas = this.element?.querySelector("#forge-grid-canvas");
+    if (canvas?.isConnected && changed.length) {
+      if (changed.length > 160) this._draw(canvas);
+      else this._drawCells(changed);
+    }
+    this._updatePlayerOverlayControl();
+  }
+
   _drawCells(cells) {
     const canvas = this.element?.querySelector("#forge-grid-canvas");
     if (!canvas?.isConnected || !Array.isArray(cells) || !cells.length) return;
@@ -2678,26 +2769,30 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const view = this.constructor.viewState.get(this) ?? { zoom: 1, ox: 0, oy: 0 };
     const geometry = this._getGridGeometry(width, height);
+    const visibleCells = this._getVisibleCells();
     const valid = cells.filter(cell =>
       Number.isInteger(cell?.x) && Number.isInteger(cell?.y) &&
       cell.x >= 0 && cell.y >= 0 && cell.x < GRID_SIZE && cell.y < GRID_SIZE
     );
-    // Fill first, then draw boundaries, so adjacent changed cells never hide
-    // their shared grid line. This avoids repainting all discovered cells.
-    for (const cell of valid) {
-      const left = this._gridScreenX(cell.x, geometry, view, dpr);
-      const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(cell.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
-      context.fillStyle = cell.closed ? "#20232a" : safeColor(cell.color);
+    for (const coordinate of valid) {
+      const key = coordinate.x + "," + coordinate.y;
+      const baseCell = visibleCells[key];
+      const left = this._gridScreenX(coordinate.x, geometry, view, dpr);
+      const right = this._gridScreenX(coordinate.x + 1, geometry, view, dpr);
+      const top = this._gridScreenY(coordinate.y, geometry, view, dpr);
+      const bottom = this._gridScreenY(coordinate.y + 1, geometry, view, dpr);
+      context.fillStyle = baseCell ? safeColor(baseCell.color) : "#20232a";
       context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+      if (isCurrentAuthority() && this._showPlayersOverlay) {
+        this._drawPlayerOverlayCell(context, left, top, right, bottom, this._playerProgressOverlayCounts?.[key] ?? 0);
+      }
     }
     context.fillStyle = "rgba(255,255,255,.24)";
-    for (const cell of valid) {
-      const left = this._gridScreenX(cell.x, geometry, view, dpr);
-      const right = this._gridScreenX(cell.x + 1, geometry, view, dpr);
-      const top = this._gridScreenY(cell.y, geometry, view, dpr);
-      const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
+    for (const coordinate of valid) {
+      const left = this._gridScreenX(coordinate.x, geometry, view, dpr);
+      const right = this._gridScreenX(coordinate.x + 1, geometry, view, dpr);
+      const top = this._gridScreenY(coordinate.y, geometry, view, dpr);
+      const bottom = this._gridScreenY(coordinate.y + 1, geometry, view, dpr);
       context.fillRect(left, top, 1, Math.max(0, bottom - top));
       context.fillRect(right, top, 1, Math.max(0, bottom - top));
       context.fillRect(left, top, Math.max(0, right - left), 1);
@@ -2708,15 +2803,11 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   _draw(canvas) {
     if (!canvas?.isConnected) return;
     const context = canvas.getContext("2d");
-    const activeMap = this._brushStroke?.map || privateGridCache;
-    const showPrivate = isCurrentAuthority() && this._gmRevealAll && activeMap;
-    let opened = this._opened();
-    if (showPrivate) {
-      const materialId = this._material || MATERIALS[0].id;
-      if (!this._gmGridCache || this._gmGridCache.map !== activeMap || this._gmGridCache.materialId !== materialId) {
-        this._gmGridCache = { map: activeMap, materialId, cells: buildPrivateGridSnapshot(activeMap, materialId) };
-      }
-      opened = this._gmGridCache.cells;
+    const opened = this._getVisibleCells();
+    if (isCurrentAuthority() && this._showPlayersOverlay && privateGridCache) {
+      this._playerProgressOverlayCounts = buildPlayersProgressOverlay(
+        privateGridCache, this._material || MATERIALS[0].id, getWorldUsers()
+      );
     }
     const width = canvas.clientWidth || 700;
     const height = canvas.clientHeight || 650;
@@ -2744,6 +2835,20 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const bottom = this._gridScreenY(cell.y + 1, geometry, view, dpr);
       context.fillStyle = safeColor(cell.color);
       context.fillRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+    }
+    if (isCurrentAuthority() && this._showPlayersOverlay) {
+      for (const [key, count] of Object.entries(this._playerProgressOverlayCounts ?? {})) {
+        if (!count) continue;
+        const match = /^(\d+),(\d+)$/.exec(key);
+        if (!match) continue;
+        const x = Number(match[1]), y = Number(match[2]);
+        const left = this._gridScreenX(x, geometry, view, dpr);
+        const right = this._gridScreenX(x + 1, geometry, view, dpr);
+        const top = this._gridScreenY(y, geometry, view, dpr);
+        const bottom = this._gridScreenY(y + 1, geometry, view, dpr);
+        this._drawPlayerOverlayCell(context, left, top, right, bottom, count);
+      }
+      this._updatePlayerOverlayControl();
     }
 
     // Crisp grid lines: one physical pixel, drawn after the cell fills.
