@@ -1879,7 +1879,7 @@ test("tool patterns normalize safely, remain unique and always contain the impac
   const pattern = plain(grid.normalizeToolPattern([
     [0, 0], [1, 0], [1, 0], [99, 2], ["2", 1], [-4, 3], [0, 0]
   ]));
-  assert.deepEqual(pattern, [[0, 0], [1, 0], [-4, 3]]);
+  assert.deepEqual(pattern, [[0, 0], [1, 0], [2, 1], [-4, 3]]);
   const tools = plain(grid.normalizeForgeTools([
     { id: "custom-1", name: "Клиновидное зубило", pattern: [[-1, 0], [0, 0], [1, 0]] },
     { id: "custom-1", name: "Дубликат", pattern: [[0, 0]] },
@@ -2065,7 +2065,7 @@ test("active brush controls publish pressed state and reflect the selected progr
   app._progressBrushEnabled = false;
   app._gmRevealAll = true;
   app._progressBrushAction = "close";
-  app.element = { querySelector(selector) => {
+  app.element = { querySelector: selector => {
     if (selector === "#forge-brush-mode-btn") return color;
     if (selector === "#forge-progress-brush-mode-btn") return progress;
     if (selector === "#forge-open-grid-btn") return gridButton;
