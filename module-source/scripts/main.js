@@ -2195,7 +2195,7 @@ async function collectWorldDiagnosticsBundle(app = null) {
   ];
   return {
     format: "fantasy-forge-world-diagnostics",
-    schemaVersion: 3,
+    schemaVersion: 4,
     exportedAt: new Date().toISOString(),
     requestedBy: {
       userId: game.user?.id || "unknown",
