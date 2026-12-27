@@ -1857,8 +1857,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       progressPlayers,
       viewedUserId: this._viewUserId,
       gmOpenScope: isCurrentAuthority()
-        ? (game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm")
-        : "gm"
+        ? (game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "selected")
+        : "selected"
     };
   }
 
@@ -1881,25 +1881,22 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     if (gmOpenScopeSelect && isCurrentAuthority()) {
-      this._gmProgressScope = game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "gm";
+      this._gmProgressScope = game.settings.get(MODULE_ID, GM_OPEN_SCOPE_KEY) === "all" ? "all" : "selected";
       gmOpenScopeSelect.value = this._gmProgressScope;
       gmOpenScopeSelect.onchange = async () => {
-        const scope = gmOpenScopeSelect.value === "all" ? "all" : "gm";
+        const scope = gmOpenScopeSelect.value === "all" ? "all" : "selected";
         try {
           await game.settings.set(MODULE_ID, GM_OPEN_SCOPE_KEY, scope);
           this._gmProgressScope = scope;
-          recordForgeDiagnostic("gm_open_scope_changed", { scope });
-          // Show the active GM's own profile after changing the operation scope.
-          this._viewUserId = game.user.id;
-          this.constructor.gmViewUserId = game.user.id;
-          if (viewUserSelect) viewUserSelect.value = game.user.id;
+          recordForgeDiagnostic("gm_open_scope_changed", { scope, targetUserId: this._viewUserId || game.user.id });
           const map = await ensurePrivateGrid();
-          this.constructor.updateSharedState(getStoredPublicState(game.user.id, map));
+          const viewedUserId = this._viewUserId || game.user.id;
+          this.constructor.updateSharedState(getStoredPublicState(viewedUserId, map));
           this._draw(canvas);
           this._updateLabels();
           ui.notifications.info(scope === "all"
-            ? "Открытия GM теперь применяются ко всем профилям GM и игроков."
-            : "Открытия GM теперь применяются только к профилям GM.");
+            ? "Действия GM теперь применяются ко всем профилям."
+            : "Действия GM теперь применяются только к выбранному профилю.");
         } catch (error) {
           console.error("[Fantasy Forge] Could not update GM open scope.", error);
           ui.notifications.error(error?.message || "Не удалось изменить режим открытий GM.");
@@ -1944,6 +1941,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       materialSelect.value = this._material || MATERIALS[0].id;
       materialSelect.onchange = () => {
         this._material = materialSelect.value;
+        if (progressCopyMaterial && progressCopyMaterial.value !== "all") {
+          progressCopyMaterial.value = this._material;
+        }
         this._draw(canvas); this._updateLabels();
         this._refreshMaterialPalette?.();
       };
@@ -1988,7 +1988,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const progressBrushAction = editor.querySelector("#forge-progress-brush-action");
     const progressCopyFrom = editor.querySelector("#forge-progress-copy-from");
     const progressCopyTo = editor.querySelector("#forge-progress-copy-to");
+    const progressCopyMaterial = editor.querySelector("#forge-progress-copy-material");
     const progressCopyButton = editor.querySelector("#forge-progress-copy-btn");
+    if (progressCopyMaterial) progressCopyMaterial.value = this._material || MATERIALS[0].id;
     const brushColorIndexInput = editor.querySelector("#forge-brush-color-index");
     const brushColorPickerPanel = editor.querySelector("#forge-brush-color-picker-panel");
     const brushColorPickerOptions = editor.querySelector("#forge-brush-color-options");
@@ -2452,14 +2454,24 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       progressCopyButton.onclick = async () => {
         const sourceId = progressCopyFrom?.value;
         const targetId = progressCopyTo?.value;
+        const selectedMaterial = progressCopyMaterial?.value || this._material || MATERIALS[0].id;
+        const materialId = selectedMaterial === "all" ? null : selectedMaterial;
         if (!sourceId || !targetId || sourceId === targetId) {
-          ui.notifications.warn("Выбери двух разных игроков.");
+          ui.notifications.warn("Выбери двух разных пользователей.");
+          return;
+        }
+        if (materialId !== null && !getMaterial(materialId)) {
+          ui.notifications.warn("Выбери корректную сетку для копирования.");
           return;
         }
         try {
-          const view = await enqueueProgressOperation(() => copyUserProgressAndSave(sourceId, targetId));
+          const view = await enqueueProgressOperation(() =>
+            copyUserProgressAndSave(sourceId, targetId, materialId)
+          );
           if (targetId === this._viewUserId) this.constructor.updateSharedState(view);
-          ui.notifications.info("Прогресс скопирован игроку «" + (game.users.get(targetId)?.name || targetId) + "».");
+          const materialLabel = materialId ? getMaterial(materialId).label : "все материалы";
+          ui.notifications.info("Прогресс сетки «" + materialLabel + "» скопирован пользователю «" +
+            (game.users.get(targetId)?.name || targetId) + "». Остальные сетки целевого профиля не изменены.");
         } catch (error) {
           console.error("[Fantasy Forge] Progress copy failed.", error);
           ui.notifications.error(error?.message || "Не удалось скопировать прогресс.");
