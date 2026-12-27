@@ -32,6 +32,7 @@ const ITEMS = [
 let revealQueue = Promise.resolve();
 let privateGridCache = null;
 let privateGridPromise = null;
+const progressCellCache = new Map();
 let privateGridErrorNotified = false;
 let publicRefreshPromise = null;
 let publicRefreshTimer = null;
@@ -315,12 +316,34 @@ function buildUserProgressView(privateMap, userId) {
     const indices = normalizeProgressIndices(userProgress[material.id]);
     if (!indices.length) continue;
     const palette = getMaterialPalette(privateMap, material.id);
-    const settings = { ...getMaterialGeneration(privateMap, material.id), palette };
-    const resolver = createPatchColorResolver(getMaterialSeed(privateMap, material.id), material.id, settings);
+    const generation = getMaterialGeneration(privateMap, material.id);
+    const settings = { ...generation, palette };
+    const seed = getMaterialSeed(privateMap, material.id);
+    const overrides = privateMap.overridesByMaterial?.[material.id] ?? {};
+    const colorNames = privateMap.colorNamesByMaterial?.[material.id] ?? {};
+    const gridSignature = JSON.stringify({ seed, generation, palette, overrides, colorNames });
+    let cached = progressCellCache.get(material.id);
+    if (!cached || cached.signature !== gridSignature) {
+      cached = {
+        signature: gridSignature,
+        resolver: createPatchColorResolver(seed, material.id, settings),
+        cells: new Map()
+      };
+      progressCellCache.set(material.id, cached);
+      if (progressCellCache.size > MATERIALS.length * 2) {
+        for (const key of progressCellCache.keys()) {
+          if (key !== material.id) progressCellCache.delete(key);
+        }
+      }
+    }
     const opened = openedByMaterial[material.id];
     for (const index of indices) {
       const x = index % GRID_SIZE, y = Math.floor(index / GRID_SIZE);
-      const cell = getCellFromPrivateMap(privateMap, material.id, x, y, resolver, palette);
+      let cell = cached.cells.get(index);
+      if (!cell) {
+        cell = getCellFromPrivateMap(privateMap, material.id, x, y, cached.resolver, palette);
+        if (cell) cached.cells.set(index, cell);
+      }
       if (cell) opened[x + "," + y] = cell;
     }
   }
