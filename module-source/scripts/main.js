@@ -3520,7 +3520,7 @@ window.FantasyForge = {
   diagnostics: {
     redactDiagnosticString, serializeDiagnosticValue, buildDiagnosticsBundle,
     getDiagnosticEntriesForExport, collectWorldDiagnosticsBundle, saveDiagnosticsPayload,
-    downloadDiagnosticsBundle,
+    downloadDiagnosticsBundle, recordForgeDiagnostic,
     get entryCount() { return diagnosticsBuffer.length; }
   }
 };
