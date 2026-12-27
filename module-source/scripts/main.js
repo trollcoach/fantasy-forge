@@ -294,27 +294,52 @@ function buildPlayersProgressOverlay(privateMap, materialId, users = []) {
   }
   return counts;
 }
-function copyUserProgress(privateMap, sourceUserId, targetUserId) {
+function buildPlayersProgressDetails(privateMap, materialId, users = []) {
+  if (!privateMap || !getMaterial(materialId)) return {};
+  const playerById = new Map(
+    (Array.isArray(users) ? users : [])
+      .filter(user => user && !user.isGM && !user.isBanned)
+      .map(user => [normalizeUserId(user.id), String(user.name || user.id || "Игрок")])
+      .filter(([id]) => Boolean(id))
+  );
+  const details = {};
+  for (const [userId, materials] of Object.entries(privateMap.progressByUser ?? {})) {
+    const label = playerById.get(userId);
+    if (!label) continue;
+    for (const index of normalizeProgressIndices(materials?.[materialId])) {
+      const key = (index % GRID_SIZE) + "," + Math.floor(index / GRID_SIZE);
+      (details[key] ??= []).push(label);
+    }
+  }
+  for (const labels of Object.values(details)) labels.sort((a, b) => a.localeCompare(b, "ru"));
+  return details;
+}
+function copyUserProgress(privateMap, sourceUserId, targetUserId, materialId = null) {
   const sourceId = normalizeUserId(sourceUserId), targetId = normalizeUserId(targetUserId);
-  if (!privateMap || !sourceId || !targetId || sourceId === targetId) {
-    throw new Error("Выбери двух разных игроков для копирования прогресса.");
+  if (!privateMap || !sourceId || !targetId || sourceId === targetId ||
+      (materialId !== null && !getMaterial(materialId))) {
+    throw new Error("Выбери двух разных пользователей и корректную сетку для копирования.");
   }
   const normalized = normalizePrivateMap(privateMap, privateMap.seed);
   const source = normalized.progressByUser[sourceId] ?? {};
-  const copied = {};
-  for (const material of MATERIALS) {
+  const target = normalized.progressByUser[targetId] ?? {};
+  const copied = materialId ? { ...target } : {};
+  const materialsToCopy = materialId ? [getMaterial(materialId)] : MATERIALS;
+  for (const material of materialsToCopy) {
     const indices = normalizeProgressIndices(source[material.id]);
     if (indices.length) copied[material.id] = indices;
+    else delete copied[material.id];
   }
-  const before = JSON.stringify(normalized.progressByUser[targetId] ?? {});
+  const before = JSON.stringify(target);
   const after = JSON.stringify(copied);
-  if (before === after) return { map: normalized, changed: false };
+  if (before === after) return { map: normalized, changed: false, copiedMaterials: [] };
   const nextProgress = { ...normalized.progressByUser };
   if (Object.keys(copied).length) nextProgress[targetId] = copied;
   else delete nextProgress[targetId];
   return {
     map: { ...normalized, progressByUser: nextProgress, progressRevision: normalized.progressRevision + 1 },
-    changed: true
+    changed: true,
+    copiedMaterials: materialsToCopy.map(material => material.id)
   };
 }
 function resetUserProgressForMaterial(privateMap, materialId) {
