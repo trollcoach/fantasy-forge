@@ -1345,7 +1345,7 @@ test("visible version badge is populated from the installed module manifest vers
   assert.match(template, /id="forge-module-version"[^>]*>v\{\{moduleVersion\}\}<\/span>/);
   assert.match(source, /moduleVersion: game\.modules\?\.get\?\.\(MODULE_ID\)\?\.version/);
   assert.match(source, /moduleVersion:/);
-  assert.equal(manifest.version, "0.2.21");
+  assert.equal(manifest.version, "0.3.0");
 });
 
 
@@ -1482,7 +1482,7 @@ test("GM scope selector preserves the viewed profile and defaults to selected pr
   assert.match(source, /this\._gmProgressScope = game\.settings\.get\(MODULE_ID, GM_OPEN_SCOPE_KEY\) === "all" \? "all" : "selected"/);
   assert.doesNotMatch(source, /Show the active GM's own profile after changing the operation scope/);
   assert.match(template, /<option value="selected">Только выбранный профиль<\/option>/);
-  assert.match(template, /<option value="all">Все профили \(GM и игроки\)<\/option>/);
+  assert.match(template, /<option value="all">Все профили<\/option>/);
 });
 
 test("copy UI selects any profile and one material or all materials", () => {
@@ -1581,7 +1581,7 @@ test("diagnostics bundle captures the currently open client's material, canvas a
   };
   runtime.ui.windows.forge = app;
   const bundle = runtime.sandbox.window.FantasyForge.diagnostics.buildDiagnosticsBundle();
-  assert.equal(bundle.schemaVersion, 2);
+  assert.equal(bundle.schemaVersion, 3);
   assert.equal(bundle.forge.materialId, "steel");
   assert.equal(bundle.forge.viewedUserId, "player-1");
   assert.equal(bundle.runtime.appOpen, true);
@@ -1602,3 +1602,159 @@ test("diagnostics log export is bounded by entry count and serialized character 
   assert.ok(JSON.stringify(compact).length < 12200);
 });
 
+
+
+test("v0.3 workspace uses Foundry-native tabs while keeping one persistent scene canvas outside every tab", () => {
+  const tabsAt = source.indexOf("static TABS = {");
+  assert.notEqual(tabsAt, -1);
+  assert.match(source, /workspace:\s*\{\s*tabs:\s*\[/);
+  assert.match(source, /initial: "grid"/);
+  assert.match(source, /super\._prepareContext\(options\)/);
+  assert.match(template, /<nav class="tabs ff-tab-nav" data-group="workspace"/);
+  assert.match(template, /<canvas id="forge-grid-canvas"/);
+  assert.match(template, /<section class="tab[^>]*data-tab="grid"/);
+  const sceneIndex = template.indexOf('<div class="forge-grid-canvas-wrap ff-grid-viewport">');
+  const sidebarIndex = template.indexOf('<aside class="ff-sidebar"');
+  assert.ok(sceneIndex > 0 && sidebarIndex > sceneIndex);
+  for (const tab of ["design","players","tools","rules","progress"]) {
+    assert.match(template, new RegExp('data-tab="' + tab + '"'));
+  }
+  assert.match(source, /this\.constructor\.viewState\.set\(this, normalizeCameraState\(savedCamera\)\)/);
+  assert.doesNotMatch(source, /viewState\.set\([^,]+,\s*\{\s*zoom:\s*1,\s*ox:\s*0,\s*oy:\s*0\s*\}\)/);
+});
+
+test("GM workspace keeps existing controls in task-based sections and conditionally hides GM editor from players", () => {
+  for (const id of [
+    "forge-gm-view-user","forge-gm-open-scope","forge-gm-player-overlay-btn",
+    "forge-seed-input","forge-seed-random","forge-generate-btn",
+    "forge-pattern-profile","forge-patch-scale","forge-edge-roughness",
+    "forge-edge-detail","forge-detail-scale","forge-stretch","forge-color-count",
+    "forge-palette-swatches","forge-brush-mode-btn","forge-progress-brush-mode-btn",
+    "forge-progress-brush-action","forge-progress-copy-from","forge-progress-copy-to",
+    "forge-progress-copy-material","forge-progress-copy-mode","forge-progress-copy-btn",
+    "forge-pattern-library-list","forge-pattern-save","forge-pattern-apply",
+    "forge-pattern-delete","forge-diagnostics-export-btn"
+  ]) assert.match(template, new RegExp('id="' + id + '"'));
+  assert.match(template, /\{\{#if isActiveGM\}\}[\s\S]*?id="forge-gm-editor"/);
+  assert.match(template, /\{\{#if isActiveGM\}\}[\s\S]*?data-tab="players"/);
+  assert.match(template, /\{\{else\}\}[\s\S]*?data-tab="progress"/);
+  assert.match(template, /{{#each materialProgress}}/);
+});
+
+test("interface theme is client-local and offers four isolated themes", () => {
+  assert.match(source, /UI_THEMES = \["forge", "basalt", "ember", "moonstone"\]/);
+  assert.match(source, /UI_THEME_KEY,\s*\{\s*name: "Цветовая тема Fantasy Forge", scope: "client"/);
+  for (const id of ["forge","basalt","ember","moonstone"]) {
+    assert.match(template, new RegExp('<option value="' + id + '">'));
+    assert.match(css, new RegExp('data-ff-theme="' + id + '"'));
+  }
+  assert.match(source, /ui_theme_changed/);
+});
+
+test("layered scene exposes image, material mask, effects and overlay planes with aligned camera transforms", () => {
+  for (const name of ["image","material-mask","effects","overlays"]) {
+    assert.match(template, new RegExp('data-ff-layer="' + name + '"'));
+  }
+  assert.match(template, /id="ff-grid-image"/);
+  assert.match(template, /id="ff-effects-canvas"/);
+  assert.match(source, /fantasyForge\.sceneLayersReady/);
+  assert.match(source, /fantasyForge\.sceneCameraUpdated/);
+  assert.match(source, /applyBoardGeometry\(image\)/);
+  assert.match(source, /applyBoardGeometry\(overlay\)/);
+  assert.match(source, /imageRevealMode/);
+  assert.match(source, /context\.clearRect\(left, top/);
+  assert.match(source, /context\.fillRect\(boardLeft, boardTop/);
+});
+
+test("button feedback is namespaced and does not install global document listeners", () => {
+  assert.match(source, /fantasyForge\.uiFeedback/);
+  assert.match(source, /Hooks\.callAll\("fantasyForge\.uiFeedback"/);
+  assert.match(source, /_bindWorkspaceFeedback\(\)/);
+  assert.match(source, /root\.addEventListener\("click", this\._ffFeedbackHandler, true\)/);
+  assert.doesNotMatch(source, /document\.addEventListener\(["']click/);
+});
+
+test("camera normalization clamps persisted values and is shared by all workspace tabs", () => {
+  const normalized = plain(sandbox.window.FantasyForge.ui.normalizeCameraState({
+    zoom: 99, ox: 15000, oy: -50000
+  }));
+  assert.deepEqual(normalized, { zoom: 24, ox: 12000, oy: -12000 });
+  assert.match(source, /UI_CAMERA_KEY,\s*\{\s*name: "Положение камеры Fantasy Forge", scope: "client"/);
+  assert.match(source, /this\._persistCamera\(\)/);
+  assert.match(source, /activeWorkspaceTab/);
+});
+
+test("pan uses captured Pointer Events, animation-frame redraw and prevents accidental cell reveal", async () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  const app = Object.create(App.prototype);
+  const calls = { captures: [], releases: [], draws: 0, persisted: 0 };
+  const classes = new Set();
+  const canvas = {
+    clientWidth: 500, clientHeight: 500,
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 500, height: 500 }),
+    setPointerCapture: id => calls.captures.push(id),
+    hasPointerCapture: id => calls.captures.includes(id),
+    releasePointerCapture: id => calls.releases.push(id),
+    classList: { add: x => classes.add(x), remove: x => classes.delete(x) },
+    contains: () => true
+  };
+  app.element = { querySelector: selector => selector === "#forge-grid-canvas" ? canvas : null };
+  app._material = "iron";
+  app._draw = () => { calls.draws++; };
+  app._persistCamera = () => { calls.persisted++; };
+  app._updateLabels = () => {};
+  App.viewState.set(app, { zoom: 1, ox: 0, oy: 0 });
+  app._bindCanvasPointer(canvas);
+  canvas.onpointerdown({ button: 0, pointerId: 7, isPrimary: true, clientX: 100, clientY: 120, preventDefault() {} });
+  assert.deepEqual(calls.captures, [7]);
+  assert.equal(classes.has("ff-is-dragging"), true);
+  canvas.onpointermove({ pointerId: 7, clientX: 145, clientY: 150 });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  const view = App.viewState.get(app);
+  assert.equal(view.pan, true);
+  assert.equal(view.ox, 45);
+  assert.equal(view.oy, 30);
+  canvas.onpointerup({ type: "pointerup", pointerId: 7 });
+  assert.equal(calls.persisted, 1);
+  assert.equal(classes.has("ff-is-dragging"), false);
+  assert.equal(calls.releases.includes(7), true);
+  canvas.onclick({});
+  assert.equal(app._suppressNextCanvasClick, false);
+});
+
+test("cancelled pointer gesture cannot suppress the next intentional cell click", () => {
+  const runtime = createRuntimeHarness();
+  const App = runtime.sandbox.window.FantasyForge.ForgeGridApp;
+  const app = Object.create(App.prototype);
+  const canvas = {
+    clientWidth: 400, clientHeight: 400,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 400 }),
+    setPointerCapture() {}, hasPointerCapture: () => false, releasePointerCapture() {},
+    classList: { add() {}, remove() {} }, contains: () => true
+  };
+  app.element = { querySelector: () => canvas };
+  app._material = "iron";
+  app._draw = () => {};
+  app._persistCamera = () => {};
+  app._updateLabels = () => {};
+  App.viewState.set(app, { zoom: 1, ox: 0, oy: 0 });
+  app._bindCanvasPointer(canvas);
+  canvas.onpointerdown({ button: 0, pointerId: 1, isPrimary: true, clientX: 50, clientY: 50, preventDefault() {} });
+  canvas.onpointermove({ pointerId: 1, clientX: 100, clientY: 100 });
+  canvas.onpointercancel({ type: "pointercancel", pointerId: 1 });
+  assert.equal(App.viewState.get(app).pan, false);
+  assert.equal(app._suppressNextCanvasClick, false);
+});
+
+test("all legacy GM operations remain wired after the interface reorganization", () => {
+  for (const marker of [
+    "generate.onclick = async () =>", "librarySaveButton.onclick = async () =>",
+    "libraryApplyButton.onclick = async () =>", "libraryDeleteButton.onclick = async () =>",
+    "progressCopyButton.onclick = async () =>", "brushModeButton.onclick = () =>",
+    "progressBrushButton.onclick = () =>", "materialSelect.onchange = () =>",
+    "viewUserSelect.onchange = async () =>", "playerOverlayButton.onclick = () =>"
+  ]) assert.ok(source.includes(marker), "Missing legacy operation binding: " + marker);
+  assert.match(template, /id="forge-gm-editor" class="ff-editor-root"/);
+  assert.match(source, /this\._bindEditor\(\)/);
+});
