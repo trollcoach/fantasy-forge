@@ -1350,6 +1350,11 @@ async function saveUserProgressCells(materialId, indices, action = "open", scope
   const result = setProgressForUsers(privateMap, targetUserIds, materialId, indices, action);
   if (!result.changed) return buildUserProgressView(privateMap, game.user.id);
   await persistPrivateMap(result.map);
+  recordForgeDiagnostic("progress_brush_saved", {
+    scope: scope === "all" ? "all" : "gm",
+    materialId, action, cells: normalizeProgressIndices(indices).length,
+    targetProfiles: targetUserIds.length
+  });
   const app = Object.values(ui.windows ?? {}).find(entry => entry instanceof ForgeGridApp);
   if (app) {
     app._viewUserId = game.user.id;
@@ -1830,6 +1835,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         try {
           await game.settings.set(MODULE_ID, GM_OPEN_SCOPE_KEY, scope);
           this._gmProgressScope = scope;
+          recordForgeDiagnostic("gm_open_scope_changed", { scope });
           // Show the active GM's own profile after changing the operation scope.
           this._viewUserId = game.user.id;
           this.constructor.gmViewUserId = game.user.id;
@@ -1854,6 +1860,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this._updatePlayerOverlayControl();
       playerOverlayButton.onclick = () => {
         this._showPlayersOverlay = !this._showPlayersOverlay;
+        recordForgeDiagnostic("player_progress_overlay_toggled", { enabled: this._showPlayersOverlay });
         this._draw(canvas);
         this._updatePlayerOverlayControl();
       };
@@ -2700,23 +2707,6 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const width = right - left, height = bottom - top;
     context.fillStyle = "rgba(255, 170, 35, .28)";
     context.fillRect(left, top, width, height);
-
-    // Diagonal hatching is deliberately schematic: it marks occupied cells
-    // without revealing the player's generated colour or cell result.
-    context.save();
-    context.beginPath();
-    context.rect(left, top, width, height);
-    context.clip();
-    context.strokeStyle = "rgba(255, 194, 92, .9)";
-    context.lineWidth = 1;
-    const spacing = Math.max(4, Math.floor(Math.min(width, height) / 2));
-    for (let offset = -height; offset < width; offset += spacing) {
-      context.beginPath();
-      context.moveTo(left + offset, bottom);
-      context.lineTo(left + offset + height, top);
-      context.stroke();
-    }
-    context.restore();
     context.strokeStyle = "rgba(255, 188, 70, .98)";
     context.lineWidth = 1.5;
     context.strokeRect(left + .5, top + .5, Math.max(0, width - 1), Math.max(0, height - 1));
