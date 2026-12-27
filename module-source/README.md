@@ -82,3 +82,14 @@ The seed-generation and pattern-library reset checkbox is scoped to the currentl
 - Normal reveal updates repaint only changed cells and their borders. Full canvas rendering remains for panning, zooming, resets and bulk state changes.
 - Regression tests cover override clearing, per-material isolation, label persistence, opened-cell refresh and actual palette-colour discovery.
 
+## v0.2.15 — independent player progress and GM progress tools
+
+- Exploration progress is stored privately per Foundry user and material. Players receive only their own opened-cell view; the GM can select any user profile to inspect or edit.
+- The previous shared discoveries are migrated once into every existing user profile so the upgrade does not erase the old campaign's revealed cells.
+- GM can copy the full progress from one player to another, use a configurable progress brush to open or close multiple cells, and close one cell with the right mouse button.
+- Progress updates are processed by the active GM, persisted in the GM-private map, and broadcast as invalidations so each connected player refreshes only their own profile.
+- The world setting now contains only a progress revision marker. If a replacement active GM has no local private map while the marker indicates existing progress, the module blocks automatic map regeneration rather than risking data loss.
+- Palette colours now have independent names per material and colour index. Names are included in grid cell metadata, canvas hover tooltips, the GM brush colour picker and saved material patterns.
+- Cell results are cached by material grid definition and reused across player views, avoiding repeated procedural regeneration as players reveal cells.
+- Regression tests cover player isolation, GM open/close operations, progress copying, legacy migration, semantic colour names and private-state sanitization.
+
