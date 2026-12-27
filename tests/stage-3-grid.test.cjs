@@ -136,6 +136,7 @@ function createRuntimeHarness() {
     user: gm,
     users: {
       get: id => users.get(id) ?? null,
+      get contents() { return [...users.values()]; },
       get activeGM() { return users.get(activeGMId) ?? null; }
     },
     settings: {
@@ -227,7 +228,9 @@ test("reveal requests trust Foundry query sender, not a requester id in payload"
   );
   assert.equal(state.openedByMaterial.iron["2,3"].x, 2);
   assert.equal(state.openedByMaterial.iron["2,3"].y, 3);
-  assert.equal(runtime.game.settings.get("fantasy-forge", "sharedGridState").revision, 1);
+  const privateMap = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
+  assert.deepEqual(privateMap.progressByUser["player-1"].iron, [302]);
+  assert.equal(runtime.game.settings.get("fantasy-forge", "sharedGridState").revision, 0);
 });
 
 test("simultaneous reveals are serialized and never overwrite each other", async () => {
@@ -241,10 +244,9 @@ test("simultaneous reveals are serialized and never overwrite each other", async
     reveal({ x: 12, y: 13, material: "iron" }, sender)
   ]);
 
-  const saved = runtime.game.settings.get("fantasy-forge", "sharedGridState");
-  assert.ok(saved.openedByMaterial.iron["10,11"]);
-  assert.ok(saved.openedByMaterial.iron["12,13"]);
-  assert.equal(saved.revision, 2);
+  const privateMap = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
+  assert.deepEqual(privateMap.progressByUser["player-1"].iron, [1110, 1312]);
+  assert.equal(privateMap.progressRevision, 2);
   assert.ok(first.revision <= second.revision || second.revision <= first.revision);
 
   const repeated = await reveal({ x: 10, y: 11, material: "iron" }, sender);
@@ -874,12 +876,20 @@ test("10,000-color generation returns a valid highest-range color index", () => 
 });
 
 
-test("custom colour labels are normalized and default safely for legacy maps", () => {
-  assert.equal(grid.normalizeColorLabel(" Руда   железа "), "Руда железа");
-  assert.equal(grid.normalizeColorLabel(""), "Цвет");
-  assert.equal(grid.normalizeColorLabel("x".repeat(80)).length, 32);
-  const legacy = grid.normalizePrivateMap({ seed: "legacy-label-seed" }, "legacy-label-seed");
-  assert.equal(grid.getMaterialColorLabel(legacy, "iron"), "Цвет");
+test("individual colour names are normalized, material-scoped and default per palette index", () => {
+  assert.equal(grid.normalizeColorName(" Железо   красное ", 0), "Железо красное");
+  assert.equal(grid.normalizeColorName("", 2), "Цвет 3");
+  assert.equal(grid.normalizeColorName("x".repeat(80), 0).length, 48);
+  const legacy = grid.normalizePrivateMap({ seed: "legacy-colour-name-seed" }, "legacy-colour-name-seed");
+  assert.equal(grid.getMaterialColorName(legacy, "iron", 0), "Цвет 1");
+  const renamed = grid.setMaterialColorName(legacy, "iron", 0, "Руда железа");
+  assert.equal(grid.getMaterialColorName(renamed, "iron", 0), "Руда железа");
+  assert.equal(grid.getMaterialColorName(renamed, "iron", 1), "Цвет 2");
+  assert.equal(grid.getMaterialColorName(renamed, "steel", 0), "Цвет 1");
+  const serialized = grid.normalizePrivateMap(plain(renamed), "legacy-colour-name-seed");
+  assert.equal(grid.getMaterialColorName(serialized, "iron", 0), "Руда железа");
+  assert.deepEqual(plain(grid.getMaterialColorNames(serialized, "iron").slice(0, 3)),
+    ["Руда железа", "Цвет 2", "Цвет 3"]);
 });
 
 test("a new seed clears manual brush overrides for the selected material only", () => {
@@ -900,13 +910,13 @@ test("a new seed clears manual brush overrides for the selected material only", 
     seed: "new-seed",
     generation: { profile: "classic", colorCount: 4 },
     palette,
-    colorLabel: "Руда"
+    colorNames: { "2": "Руда" }
   });
   assert.equal(replaced.changed, true);
   assert.deepEqual(plain(replaced.map.overridesByMaterial.iron), {});
   assert.equal(replaced.map.overridesByMaterial.steel["2,3"].result, "Steel mark");
   assert.equal(grid.getMaterialSeed(replaced.map, "iron"), "new-seed");
-  assert.equal(grid.getMaterialColorLabel(replaced.map, "iron"), "Руда");
+  assert.equal(grid.getMaterialColorName(replaced.map, "iron", 2), "Руда");
 });
 
 test("manual brush overrides are also cleared when generation settings or palette changes", () => {
@@ -923,7 +933,7 @@ test("manual brush overrides are also cleared when generation settings or palett
     seed: "same-seed",
     generation: { profile: "rugged", colorCount: 4 },
     palette,
-    colorLabel: "Цвет"
+    colorNames: {}
   });
   assert.equal(changedSettings.changed, true);
   assert.deepEqual(plain(changedSettings.map.overridesByMaterial.iron), {});
@@ -932,11 +942,11 @@ test("manual brush overrides are also cleared when generation settings or palett
     seed: "same-seed",
     generation: { profile: "classic", colorCount: 4 },
     palette,
-    colorLabel: "Оттенок"
+    colorNames: { "1": "Оттенок" }
   });
   assert.equal(preserved.changed, false);
   assert.equal(preserved.map.overridesByMaterial.iron["10,10"].result, "Painted");
-  assert.equal(grid.getMaterialColorLabel(preserved.map, "iron"), "Оттенок");
+  assert.equal(grid.getMaterialColorName(preserved.map, "iron", 1), "Оттенок");
 });
 
 test("applying a new grid refreshes already revealed cell results to the new seed", () => {
@@ -982,3 +992,100 @@ test("brush colour choices include only palette indices present on the generated
     assert.ok(found, "each listed color must exist on the grid");
   }
 });
+
+
+test("player progress is isolated by authenticated user id", () => {
+  const base = grid.normalizePrivateMap({ seed: "player-profile-seed" }, "player-profile-seed");
+  const one = grid.setUserProgressCells(base, "player-1", "iron", [2, 102, 202], "open").map;
+  const two = grid.setUserProgressCells(one, "player-2", "iron", [3, 103], "open").map;
+  assert.equal(grid.countUserProgressCells(two, "player-1", "iron"), 3);
+  assert.equal(grid.countUserProgressCells(two, "player-2", "iron"), 2);
+  assert.equal(grid.countAllProgressCells(two, "iron"), 5);
+  const firstView = plain(grid.buildUserProgressView(two, "player-1"));
+  const secondView = plain(grid.buildUserProgressView(two, "player-2"));
+  assert.deepEqual(Object.keys(firstView.openedByMaterial.iron).sort(), ["2,0", "2,1", "2,2"]);
+  assert.deepEqual(Object.keys(secondView.openedByMaterial.iron).sort(), ["3,0", "3,1"]);
+  assert.equal(firstView.userId, "player-1");
+  assert.equal(secondView.userId, "player-2");
+});
+
+test("GM can close selected player's cells without affecting other profiles", () => {
+  const base = grid.normalizePrivateMap({ seed: "player-close-seed" }, "player-close-seed");
+  const one = grid.setUserProgressCells(base, "player-1", "iron", [0, 1, 2], "open").map;
+  const two = grid.setUserProgressCells(one, "player-2", "iron", [0, 1], "open").map;
+  const closed = grid.setUserProgressCells(two, "player-1", "iron", [1], "close").map;
+  assert.deepEqual(plain(closed.progressByUser["player-1"].iron), [0, 2]);
+  assert.deepEqual(plain(closed.progressByUser["player-2"].iron), [0, 1]);
+  assert.equal(grid.setUserProgressCells(closed, "player-1", "iron", [1], "close").changed, false);
+});
+
+test("copying progress replaces the target profile but leaves the source and other players unchanged", () => {
+  const base = grid.normalizePrivateMap({ seed: "progress-copy-seed" }, "progress-copy-seed");
+  const one = grid.setUserProgressCells(base, "player-1", "iron", [1, 4], "open").map;
+  const two = grid.setUserProgressCells(one, "player-1", "steel", [7], "open").map;
+  const three = grid.setUserProgressCells(two, "player-2", "iron", [9], "open").map;
+  const four = grid.setUserProgressCells(three, "player-3", "silver", [10], "open").map;
+  const copied = grid.copyUserProgress(four, "player-1", "player-2");
+  assert.equal(copied.changed, true);
+  assert.deepEqual(plain(copied.map.progressByUser["player-1"]), {
+    iron: [1, 4], steel: [7]
+  });
+  assert.deepEqual(plain(copied.map.progressByUser["player-2"]), {
+    iron: [1, 4], steel: [7]
+  });
+  assert.deepEqual(plain(copied.map.progressByUser["player-3"]), { silver: [10] });
+  assert.throws(() => grid.copyUserProgress(four, "player-1", "player-1"), /двух разных игроков/);
+});
+
+test("legacy shared discoveries are migrated once to all existing user profiles", () => {
+  const base = grid.normalizePrivateMap({ seed: "legacy-shared-migration" }, "legacy-shared-migration");
+  const legacy = grid.sanitizePublicState({
+    revision: 81,
+    openedByMaterial: {
+      iron: {
+        "3,4": { x: 3, y: 4, color: "#7f858c", result: "Legacy A", itemType: "sword" },
+        "7,8": { x: 7, y: 8, color: "#a7b0b8", result: "Legacy B", itemType: "axe" }
+      },
+      steel: {
+        "2,1": { x: 2, y: 1, color: "#5bc0de", result: "Legacy C", itemType: "mace" }
+      }
+    }
+  });
+  const migrated = grid.migrateLegacySharedProgress(base, legacy, ["gm-1", "player-1", "player-2"]);
+  assert.equal(migrated.progressSchemaVersion, 1);
+  for (const id of ["gm-1", "player-1", "player-2"]) {
+    assert.deepEqual(plain(migrated.progressByUser[id].iron), [403, 807]);
+    assert.deepEqual(plain(migrated.progressByUser[id].steel), [102]);
+  }
+  const once = grid.migrateLegacySharedProgress(migrated, { openedByMaterial: {} }, ["late-player"]);
+  assert.equal(once.progressByUser["late-player"], undefined);
+  assert.equal(grid.countAllProgressCells(migrated), 9);
+});
+
+test("individual colour names survive named pattern save, normalization and apply", () => {
+  const base = grid.normalizePrivateMap({ seed: "pattern-colour-names" }, "pattern-colour-names");
+  const named = grid.setMaterialColorName(base, "iron", 0, "Железная руда");
+  const namedAgain = grid.setMaterialColorName(named, "iron", 2, "Серебристый блеск");
+  const saved = grid.savePatternToLibrary([], namedAgain, "iron", "Named colours");
+  assert.equal(saved[0].colorNames["0"], "Железная руда");
+  assert.equal(saved[0].colorNames["2"], "Серебристый блеск");
+  const normalized = grid.normalizePatternLibrary(saved);
+  const target = grid.normalizePrivateMap({ seed: "target-colour-name-seed" }, "target-colour-name-seed");
+  const applied = grid.applyLibraryPatternToMaterial(target, normalized[0], "steel");
+  assert.equal(grid.getMaterialColorName(applied, "steel", 0), "Железная руда");
+  assert.equal(grid.getMaterialColorName(applied, "steel", 2), "Серебристый блеск");
+  assert.equal(grid.getMaterialColorName(applied, "iron", 0), "Цвет 1");
+});
+
+test("player-facing progress view contains only one user's discoveries and no GM private map data", () => {
+  const base = grid.normalizePrivateMap({ seed: "only-own-progress-view" }, "only-own-progress-view");
+  const one = grid.setUserProgressCells(base, "player-1", "iron", [12, 24], "open").map;
+  const two = grid.setUserProgressCells(one, "player-2", "steel", [90], "open").map;
+  const view = grid.buildUserProgressView(two, "player-1");
+  assert.deepEqual(Object.keys(view.openedByMaterial.iron).sort(), ["12,0", "24,0"]);
+  assert.equal(Object.keys(view.openedByMaterial.steel).length, 0);
+  assert.equal("seed" in view, false);
+  assert.equal(JSON.stringify(view).includes(grid.getMaterialSeed(two, "iron")), false);
+  assert.equal("progressByUser" in view, false);
+});
+
