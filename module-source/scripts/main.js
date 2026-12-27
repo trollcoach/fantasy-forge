@@ -2538,6 +2538,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._edit = false;
         this._progressBrushEnabled = false;
         this._progressStroke = null;
+        this._syncBrushModeButtons();
         const map = await ensurePrivateGrid();
         this.constructor.updateSharedState(getStoredPublicState(selected, map));
         this._draw(canvas);
@@ -2630,7 +2631,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const stretchInput = editor.querySelector("#forge-stretch");
     const colorCountInput = editor.querySelector("#forge-color-count");
     const paletteContainer = editor.querySelector("#forge-palette-swatches");
-    const previewCanvas = editor.querySelector("#forge-generation-preview-canvas");
+    const previewCanvas = this.element.querySelector("#forge-generation-preview-canvas");
     const previewStatus = editor.querySelector("#forge-preview-status");
     const previewButton = editor.querySelector("#forge-preview-refresh");
     const showGridButton = editor.querySelector("#forge-open-grid-btn");
@@ -2660,6 +2661,67 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const libraryApplyButton = editor.querySelector("#forge-pattern-apply");
     const libraryDeleteButton = editor.querySelector("#forge-pattern-delete");
     const libraryStatus = editor.querySelector("#forge-pattern-library-status");
+    const toolSelect = editor.querySelector("#forge-custom-tool-select");
+    const toolNameInput = editor.querySelector("#forge-custom-tool-name");
+    const toolDescriptionInput = editor.querySelector("#forge-custom-tool-description");
+    const toolPatternGrid = editor.querySelector("#forge-custom-tool-pattern");
+    const toolCreateButton = editor.querySelector("#forge-custom-tool-create");
+    const toolSaveButton = editor.querySelector("#forge-custom-tool-save");
+    const toolDeleteButton = editor.querySelector("#forge-custom-tool-delete");
+    let toolPatternDraft = [];
+
+    const renderCustomToolEditor = selectedId => {
+      if (!toolSelect || !toolPatternGrid) return;
+      const data = getForgeCraftingData();
+      const tools = data.tools;
+      const selected = tools.find(tool => tool.id === selectedId) || tools[0];
+      toolSelect.replaceChildren();
+      for (const tool of tools) {
+        const option = document.createElement("option");
+        option.value = tool.id;
+        option.textContent = tool.name + (tool.builtin ? " · базовый" : "");
+        toolSelect.append(option);
+      }
+      toolSelect.value = selected.id;
+      if (toolNameInput) toolNameInput.value = selected.name;
+      if (toolDescriptionInput) toolDescriptionInput.value = selected.description || "";
+      toolPatternDraft = normalizeToolPattern(selected.pattern);
+      const enabled = new Set(toolPatternDraft.map(([x, y]) => x + "," + y));
+      toolPatternGrid.replaceChildren();
+      for (let y = -TOOL_PATTERN_RADIUS; y <= TOOL_PATTERN_RADIUS; y++) {
+        for (let x = -TOOL_PATTERN_RADIUS; x <= TOOL_PATTERN_RADIUS; x++) {
+          const key = x + "," + y;
+          const cell = document.createElement("button");
+          cell.type = "button";
+          cell.className = "forge-tool-pattern-cell" + (enabled.has(key) ? " is-selected" : "");
+          cell.dataset.x = String(x);
+          cell.dataset.y = String(y);
+          cell.setAttribute("aria-pressed", String(enabled.has(key)));
+          cell.setAttribute("aria-label", "Смещение " + x + ", " + y);
+          cell.disabled = selected.builtin;
+          cell.onclick = () => {
+            if (selected.builtin) return;
+            const next = new Set(toolPatternDraft.map(([px, py]) => px + "," + py));
+            if (key === "0,0") return;
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            toolPatternDraft = [...next].map(entry => entry.split(",").map(Number));
+            renderCustomToolEditor(toolSelect.value);
+          };
+          toolPatternGrid.append(cell);
+        }
+      }
+      if (toolDeleteButton) {
+        toolDeleteButton.disabled = selected.builtin;
+        toolDeleteButton.hidden = selected.builtin;
+      }
+      if (toolNameInput) toolNameInput.disabled = selected.builtin;
+      if (toolDescriptionInput) toolDescriptionInput.disabled = selected.builtin;
+      if (toolSaveButton) toolSaveButton.disabled = selected.builtin;
+      recordForgeDiagnostic("custom_tool_editor_opened", {
+        toolId: selected.id, builtin: selected.builtin, points: toolPatternDraft.length
+      }, "DEBUG");
+    };
 
     if (toolsPanel) toolsPanel.hidden = false;
     if (toolsToggle && toolsPanel) {
@@ -2954,6 +3016,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const palette = readPalette();
       try {
         renderPatternPreview(previewCanvas, seed, targetMaterialId, settings, palette);
+        this._renderGenerationPreview = renderPreview;
+        this._syncGenerationPreview();
         const colorNames = getDraftColorNames();
         this._generationPreviewSignature = JSON.stringify({
           seed, materialId: targetMaterialId, settings, palette, colorNames
@@ -2979,6 +3043,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this._previewTimer = window.setTimeout(renderPreview, 140);
     };
     this._scheduleGenerationPreview = schedulePreview;
+    this._renderGenerationPreview = renderPreview;
+    this._generationPreviewEnabled = this._generationPreviewEnabled !== false;
 
     const loadCurrentMaterialSettings = () => {
       setEditorToMaterial(privateGridCache, true);
@@ -2988,8 +3054,8 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._refreshBrushPalette = updateBrushPalette;
 
     setEditorToMaterial(privateGridCache, true);
-    brushModeButton.textContent = "Кисть ВЫКЛ";
-    showGridButton.textContent = "Показать всю сетку GM";
+    this._syncBrushModeButtons();
+    this._syncMaterialAccent(materialId());
 
     palettePagePrev.onclick = () => {
       palettePage = Math.max(0, palettePage - 1);
@@ -3042,7 +3108,17 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       input.addEventListener("input", schedulePreview);
       input.addEventListener("change", schedulePreview);
     }
-    previewButton.onclick = renderPreview;
+    previewButton.onclick = () => {
+      this._generationPreviewEnabled = true;
+      renderPreview();
+      this._syncGenerationPreview();
+    };
+    const hidePreviewButton = editor.querySelector("#forge-preview-hide");
+    if (hidePreviewButton) hidePreviewButton.onclick = () => {
+      this._generationPreviewEnabled = false;
+      this._syncGenerationPreview();
+      recordForgeDiagnostic("generation_preview_hidden", { materialId: materialId() });
+    };
     randomSeedButton.onclick = () => {
       seedInput.value = makeSeed();
       renderPreview();
@@ -3053,52 +3129,58 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
         await ensurePrivateGrid();
         this._progressBrushEnabled = false;
         this._progressStroke = null;
-        if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
         this._gmRevealAll = !this._gmRevealAll;
         this._gmGridCache = null;
         this._edit = false;
-        brushModeButton.textContent = "Кисть ВЫКЛ";
-        showGridButton.textContent = this._gmRevealAll ? "Скрыть полную сетку GM" : "Показать всю сетку GM";
+        this._syncBrushModeButtons();
         this._draw(this.element.querySelector("#forge-grid-canvas"));
       } catch (error) {
         console.error("[Fantasy Forge] Could not show private grid.", error);
         ui.notifications.error("Не удалось открыть скрытую сетку GM.");
       }
     };
-    brushModeButton.onclick = () => {
-      this._progressBrushEnabled = false;
-      this._progressStroke = null;
-      if (progressBrushButton) progressBrushButton.textContent = "Кисть прогресса ВЫКЛ";
-      if (!this._gmRevealAll) {
-        ui.notifications.warn("Сначала нажми «Показать всю сетку GM».");
-        return;
+    brushModeButton.onclick = async () => {
+      try {
+        await ensurePrivateGrid();
+        this._progressBrushEnabled = false;
+        this._progressStroke = null;
+        if (!this._gmRevealAll && !this._edit) {
+          this._gmRevealAll = true;
+          this._gmGridCache = null;
+        }
+        this._edit = !this._edit;
+        this._syncBrushModeButtons();
+        this._draw(this.element.querySelector("#forge-grid-canvas"));
+        recordForgeDiagnostic("color_brush_toggled", { enabled: this._edit, materialId: materialId() });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось включить кисть цвета.");
       }
-      this._edit = !this._edit;
-      brushModeButton.textContent = this._edit ? "Кисть ВКЛ" : "Кисть ВЫКЛ";
-      this._draw(this.element.querySelector("#forge-grid-canvas"));
     };
 
     if (progressBrushAction) {
       progressBrushAction.value = this._progressBrushAction || "open";
       progressBrushAction.onchange = () => {
         this._progressBrushAction = progressBrushAction.value === "close" ? "close" : "open";
+        this._syncBrushModeButtons();
       };
     }
     if (progressBrushButton) {
-      progressBrushButton.textContent = this._progressBrushEnabled ? "Кисть прогресса ВКЛ" : "Кисть прогресса ВЫКЛ";
       progressBrushButton.onclick = () => {
-        if (this._gmRevealAll) {
-          ui.notifications.warn("Сначала скрой полную скрытую сетку GM.");
-          return;
-        }
         this._progressBrushEnabled = !this._progressBrushEnabled;
         this._progressBrushAction = progressBrushAction?.value === "close" ? "close" : "open";
         this._edit = false;
-        brushModeButton.textContent = "Кисть ВЫКЛ";
-        progressBrushButton.textContent = this._progressBrushEnabled
-          ? "Кисть прогресса ВКЛ"
-          : "Кисть прогресса ВЫКЛ";
+        if (this._progressBrushEnabled) {
+          this._gmRevealAll = false;
+          this._gmGridCache = null;
+        }
+        this._progressStroke = null;
+        this._syncBrushModeButtons();
         this._draw(this.element.querySelector("#forge-grid-canvas"));
+        recordForgeDiagnostic("progress_brush_toggled", {
+          enabled: this._progressBrushEnabled,
+          action: this._progressBrushAction,
+          materialId: materialId()
+        });
       };
     }
     if (progressCopyButton) {
@@ -3325,9 +3407,76 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (libraryStatus) libraryStatus.textContent = "Паттерн удалён.";
     };
 
+    if (toolSelect) {
+      toolSelect.onchange = () => renderCustomToolEditor(toolSelect.value);
+      renderCustomToolEditor(this._selectedCustomToolId || DEFAULT_FORGE_TOOL.id);
+    }
+    if (toolCreateButton) toolCreateButton.onclick = async () => {
+      const data = getForgeCraftingData();
+      if (data.tools.length >= MAX_CUSTOM_TOOLS + 1) {
+        ui.notifications.warn("Достигнут лимит пользовательских инструментов.");
+        return;
+      }
+      const id = "tool-" + makeSeed().replace(/[^a-z0-9]/gi, "").slice(0, 20);
+      data.tools.push({
+        id, name: "Новый инструмент", description: "",
+        pattern: [[0,0]], builtin: false, updatedAt: Date.now()
+      });
+      try {
+        await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+        this._selectedCustomToolId = id;
+        renderCustomToolEditor(id);
+        ui.notifications.info("Создан пользовательский инструмент. Настрой форму и сохрани её.");
+        recordForgeDiagnostic("custom_tool_created", { toolId: id });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось создать инструмент.");
+      }
+    };
+    if (toolSaveButton) toolSaveButton.onclick = async () => {
+      const id = toolSelect?.value;
+      const data = getForgeCraftingData();
+      const tool = data.tools.find(entry => entry.id === id);
+      if (!tool || tool.builtin) return;
+      const name = String(toolNameInput?.value || "").trim().slice(0, 64);
+      if (!name) return ui.notifications.warn("Укажи название инструмента.");
+      tool.name = name;
+      tool.description = String(toolDescriptionInput?.value || "").trim().slice(0, 160);
+      tool.pattern = normalizeToolPattern(toolPatternDraft);
+      tool.updatedAt = Date.now();
+      try {
+        await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+        renderCustomToolEditor(id);
+        ui.notifications.info("Форма инструмента сохранена.");
+        recordForgeDiagnostic("custom_tool_saved", { toolId: id, cells: tool.pattern.length });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось сохранить инструмент.");
+      }
+    };
+    if (toolDeleteButton) toolDeleteButton.onclick = async () => {
+      const id = toolSelect?.value;
+      const data = getForgeCraftingData();
+      const tool = data.tools.find(entry => entry.id === id);
+      if (!tool || tool.builtin) return;
+      if (!window.confirm("Удалить инструмент «" + tool.name + "»? Профили, использовавшие его, перейдут на стандартный молот.")) return;
+      data.tools = data.tools.filter(entry => entry.id !== id);
+      for (const profile of Object.values(data.profiles)) {
+        if (profile.toolId === id) profile.toolId = DEFAULT_FORGE_TOOL.id;
+      }
+      try {
+        await game.settings.set(MODULE_ID, CRAFTING_DATA_KEY, normalizeForgeCraftingData(data));
+        renderCustomToolEditor(DEFAULT_FORGE_TOOL.id);
+        ui.notifications.info("Инструмент удалён.");
+        recordForgeDiagnostic("custom_tool_deleted", { toolId: id });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось удалить инструмент.");
+      }
+    };
+
     updateLibraryList();
     updateBrushPalette();
     renderPreview();
+    this._syncBrushModeButtons();
+    this._syncMaterialAccent(materialId());
   }
 
   _observeCanvasResize(canvas) {
@@ -3401,6 +3550,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (this._previewTimer) window.clearTimeout(this._previewTimer);
     this._previewTimer = null;
     this._scheduleGenerationPreview = null;
+    this._renderGenerationPreview = null;
+    this._generationPreviewVisible = false;
+    this._generationPreviewTabActive = false;
     this._refreshBrushPalette = null;
     this._refreshMaterialPalette = null;
     this._brushStroke = null;
@@ -3765,8 +3917,13 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
 
     canvas.oncontextmenu = async event => {
-      if (!isCurrentAuthority() || event.button !== 2) return;
+      if (event.button !== 2) return;
       const view = this.constructor.viewState.get(this);
+      if (isCurrentAuthority() && (this._edit || this._progressBrushEnabled || this._generationPreviewVisible)) {
+        event.preventDefault();
+        return;
+      }
+      if (!isCurrentAuthority()) return;
       const cell = getCell(event);
       if (!cell) return;
       event.preventDefault();
@@ -3790,9 +3947,35 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
 
     canvas.onpointerdown = event => {
-      if (event.button !== 0 || event.isPrimary === false) return;
       const view = this.constructor.viewState.get(this);
-      if (!view) return;
+      if (!view || event.isPrimary === false) return;
+      const brushNavigationMode = isCurrentAuthority() && (this._edit || this._progressBrushEnabled);
+      if (event.button === 2 && brushNavigationMode) {
+        event.preventDefault();
+        view.pointerId = event.pointerId;
+        view.dragging = true;
+        view.rightButtonPan = true;
+        view.startX = event.clientX;
+        view.startY = event.clientY;
+        view.originX = view.ox;
+        view.originY = view.oy;
+        view.pan = false;
+        canvas.classList.add("ff-is-dragging");
+        try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+        recordForgeDiagnostic("canvas_pan_started", {
+          pointerType: event.pointerType || "mouse",
+          button: "right",
+          brushMode: this._edit ? "color" : "progress",
+          materialId: this._material || MATERIALS[0].id,
+          zoom: view.zoom
+        }, "DEBUG");
+        return;
+      }
+      if (event.button !== 0) return;
+      if (this._generationPreviewVisible) {
+        event.preventDefault();
+        return;
+      }
       if (isCurrentAuthority() && this._edit && this._gmRevealAll) {
         const cell = getCell(event);
         if (!cell) return;
@@ -3889,6 +4072,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const finalX = view.ox, finalY = view.oy;
       const wasPointerUp = event?.type === "pointerup";
       view.dragging = false;
+      view.rightButtonPan = false;
       view.pointerId = null;
       if (!wasPointerUp) view.pan = false;
       canvas.classList.remove("ff-is-dragging");
@@ -3927,6 +4111,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     canvas.onclick = async event => {
       const view = this.constructor.viewState.get(this);
+      if (this._generationPreviewVisible) return;
       if (view?.brushPainting || view?.progressPainting) return;
       if (isCurrentAuthority() && this._progressBrushEnabled) return;
       if (this._suppressNextCanvasClick) {
@@ -4026,6 +4211,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       .filter(panel => panel.dataset?.group === group);
     const activePanel = panels.find(panel => panel.dataset?.tab === tabId);
     const nav = navElement || root.querySelector?.(".ff-tab-nav");
+    this._generationPreviewTabActive = tabId === "design";
     const navItems = Array.from(nav?.querySelectorAll?.(".item[data-tab]") ?? []);
     const availableTabs = new Set(panels.map(panel => panel.dataset.tab));
 
@@ -4055,6 +4241,10 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       panel.hidden = !isActive;
       panel.setAttribute?.("role", "tabpanel");
       panel.setAttribute?.("aria-hidden", String(!isActive));
+    }
+    this._syncGenerationPreview();
+    if (this._generationPreviewTabActive && this._generationPreviewEnabled) {
+      this._renderGenerationPreview?.();
     }
 
     // ApplicationV2 owns the state object; keep its public tabGroups view aligned
