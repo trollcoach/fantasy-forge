@@ -1641,12 +1641,18 @@ function getDiagnosticEntriesForExport(maxEntries = DIAGNOSTICS_MAX_ENTRIES, max
   let remaining = Math.max(10000, Number(maxTotalChars) || 900000);
   for (let index = selected.length - 1; index >= 0; index--) {
     const entry = selected[index];
+    let data = entry.data;
+    let dataText = "";
+    try { dataText = JSON.stringify(data); } catch (_) { dataText = "[Data serialization failed]"; }
+    // Preserve structured fields for normal entries, but keep pathological or
+    // very large console objects from making a single export exceed the budget.
+    if (dataText.length > 2400) data = dataText.slice(0, 2200) + "…[data truncated]";
     let compact = {
       timestamp: entry.timestamp,
       level: entry.level,
       source: entry.source,
-      message: redactDiagnosticString(entry.message).slice(0, 4000),
-      data: entry.data
+      message: redactDiagnosticString(entry.message).slice(0, 2400),
+      data
     };
     let encoded = JSON.stringify(compact);
     if (encoded.length > remaining) {
@@ -1654,7 +1660,7 @@ function getDiagnosticEntriesForExport(maxEntries = DIAGNOSTICS_MAX_ENTRIES, max
         timestamp: entry.timestamp,
         level: entry.level,
         source: entry.source,
-        message: redactDiagnosticString(entry.message).slice(0, Math.min(1200, Math.max(200, remaining - 300))),
+        message: redactDiagnosticString(entry.message).slice(0, Math.max(0, Math.min(1200, remaining - 500))),
         data: "[Обрезано для ограничения размера экспорта]"
       };
       encoded = JSON.stringify(compact);
