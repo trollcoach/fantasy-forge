@@ -1282,3 +1282,21 @@ test("GM reveal query targets GM profiles or every world profile according to sc
   }
 });
 
+
+
+test("non-active GM clicks honor the world-wide GM open scope setting", async () => {
+  const runtime = createRuntimeHarness();
+  const secondGM = { id: "gm-2", active: true, isGM: true, isBanned: false };
+  runtime.addUser(secondGM);
+  await runtime.start();
+  await runtime.game.settings.set("fantasy-forge", "gmOpenScope", "all");
+  const reveal = runtime.sandbox.CONFIG.queries["fantasy-forge.revealCell"];
+
+  // Sender is a GM, but the currently active request handler belongs to gm-1.
+  await reveal({ x: 9, y: 6, material: "steel" }, {}, secondGM);
+  const map = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
+  for (const id of ["gm-1", "gm-2", "player-1"]) {
+    assert.deepEqual(plain(map.progressByUser[id].steel), [609]);
+  }
+});
+
