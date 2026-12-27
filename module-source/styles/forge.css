@@ -408,3 +408,33 @@
   border-top: 1px solid var(--color-border-light-2);
   font-size: .8em;
 }
+
+
+/* v0.2.17: GM player-progress scope, schematic overlay and one-click diagnostics */
+.forge-grid-title {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.forge-grid-title .forge-diagnostics-export {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: .82em;
+  min-height: 28px;
+}
+.forge-gm-progress-view #forge-gm-open-scope {
+  min-width: 175px;
+}
+.forge-gm-progress-view #forge-gm-player-overlay-btn {
+  white-space: nowrap;
+}
+#forge-gm-player-overlay-count {
+  min-width: 150px;
+}
+@media (max-width: 760px) {
+  .forge-grid-title .forge-diagnostics-export {
+    margin-left: 0;
+  }
+  .forge-gm-progress-view #forge-gm-open-scope {
+    min-width: 145px;
+  }
+}
