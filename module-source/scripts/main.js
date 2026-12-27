@@ -3650,6 +3650,18 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this._generationPreviewVisible = visible;
     canvas.hidden = !visible;
     canvas.setAttribute?.("aria-hidden", String(!visible));
+    const board = this.element?.querySelector?.("#forge-grid-canvas");
+    if (!board || !visible) return;
+    const width = board.clientWidth || 700;
+    const height = board.clientHeight || 650;
+    const view = this.constructor.viewState.get(this) || { zoom: 1, ox: 0, oy: 0 };
+    const geometry = this._getGridGeometry(width, height);
+    canvas.style.left = geometry.originX + "px";
+    canvas.style.top = geometry.originY + "px";
+    canvas.style.width = geometry.boardSize + "px";
+    canvas.style.height = geometry.boardSize + "px";
+    canvas.style.transform = "translate(" + view.ox + "px, " + view.oy + "px) scale(" + view.zoom + ")";
+    canvas.style.transformOrigin = "top left";
   }
 
   _getGridGeometry(width, height) {
