@@ -2878,6 +2878,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
             else next.add(key);
             toolPatternDraft = [...next].map(entry => entry.split(",").map(Number));
             renderCustomToolEditor(toolSelect.value, true);
+            this._drawGMToolTestOverlay();
           };
           toolPatternGrid.append(cell);
         }
@@ -3633,6 +3634,42 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
       };
       renderCustomToolEditor(this._selectedCustomToolId || DEFAULT_FORGE_TOOL.id);
     }
+    this._gmToolTestMastery = Math.round(clampNumber(
+      Number(toolTestMastery?.value || this._gmToolTestMastery || 1), 1, 1, 10, 1
+    ));
+    this._syncToolTestControls();
+    if (toolTestMastery) toolTestMastery.oninput = () => {
+      this._gmToolTestMastery = Math.round(clampNumber(Number(toolTestMastery.value), 1, 1, 10, 1));
+      if (toolTestMasteryValue) toolTestMasteryValue.textContent = this._gmToolTestMastery + " / 10";
+      this._drawGMToolTestOverlay();
+    };
+    if (toolTestToggle) toolTestToggle.onclick = async () => {
+      try {
+        const enabling = !this._gmToolTestEnabled;
+        if (enabling) await ensurePrivateGrid();
+        this._gmToolTestEnabled = enabling;
+        if (enabling) {
+          this._gmRevealAll = true;
+          this._gmGridCache = null;
+          this._edit = false;
+          this._progressBrushEnabled = false;
+          this._progressStroke = null;
+          this._gmToolTestCenter = this._gmToolTestCenter || { x: 50, y: 50 };
+          this._syncBrushModeButtons();
+          ui.notifications.info("Тест инструмента включён. Перемещай курсор по сетке GM.");
+        } else {
+          ui.notifications.info("Тест инструмента выключен.");
+        }
+        this._syncToolTestControls();
+        this._draw(this.element.querySelector("#forge-grid-canvas"));
+        recordForgeDiagnostic("gm_tool_test_toggled", {
+          enabled: this._gmToolTestEnabled, toolId: this._customToolDraftState?.id || DEFAULT_FORGE_TOOL.id,
+          mastery: this._gmToolTestMastery
+        });
+      } catch (error) {
+        ui.notifications.error(error?.message || "Не удалось включить тест инструмента.");
+      }
+    };
     if (toolCreateButton) toolCreateButton.onclick = async () => {
       try {
         const created = await enqueueCraftingOperation(async () => {
