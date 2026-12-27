@@ -220,6 +220,22 @@
                     <div class="ff-card-heading"><div><h3>Область применения генерации</h3><p>Меняется только выбранный материал</p></div></div>
                     <p class="ff-help">Seed, настройки, палитра и ручные мазки хранятся отдельно для каждого материала. При отключённом сбросе уже открытые клетки останутся открытыми и пересчитаются по новому рисунку.</p>
                   </section>
+<section class="ff-card">
+                    <div class="ff-card-heading"><div><h3>Библиотека паттернов</h3><p>Сохраняй и применяй рисунки материалов</p></div><span class="ff-section-icon"><i class="fa-solid fa-book-bookmark" aria-hidden="true"></i></span></div>
+                    <div class="forge-pattern-library-controls">
+              <label>Название нового паттерна
+                <input id="forge-pattern-name" type="text" maxlength="80" placeholder="Например: Серебро — морозный узор">
+              </label>
+              <button id="forge-pattern-save" type="button">Сохранить текущий паттерн</button>
+              <label>Сохранённые паттерны
+                <select id="forge-pattern-library-list"></select>
+              </label>
+              <button id="forge-pattern-apply" type="button" disabled>Скопировать в текущий материал</button>
+              <button id="forge-pattern-delete" type="button" disabled>Удалить из библиотеки</button>
+              <span id="forge-pattern-library-status" class="forge-editor-help">Библиотека пока пуста.</span>
+            </div>
+            <p class="forge-editor-help">Сохраняются название, seed, параметры, палитра и ручные мазки кисти. Выбранный паттерн загружается в предпросмотр, а копирование изменяет только выбранный материал.</p>
+                  </section>
                 </div>
               </section>
 
@@ -301,22 +317,7 @@
 
               <section class="tab ff-tab-panel {{tabs.rules.cssClass}}" data-group="workspace" data-tab="rules">
                 <div class="ff-panel-scroll">
-                  <section class="ff-card">
-                    <div class="ff-card-heading"><div><h3>Библиотека паттернов</h3><p>Сохраняй и применяй рисунки материалов</p></div><span class="ff-section-icon"><i class="fa-solid fa-book-bookmark" aria-hidden="true"></i></span></div>
-                    <div class="forge-pattern-library-controls">
-              <label>Название нового паттерна
-                <input id="forge-pattern-name" type="text" maxlength="80" placeholder="Например: Серебро — морозный узор">
-              </label>
-              <button id="forge-pattern-save" type="button">Сохранить текущий паттерн</button>
-              <label>Сохранённые паттерны
-                <select id="forge-pattern-library-list"></select>
-              </label>
-              <button id="forge-pattern-apply" type="button" disabled>Скопировать в текущий материал</button>
-              <button id="forge-pattern-delete" type="button" disabled>Удалить из библиотеки</button>
-              <span id="forge-pattern-library-status" class="forge-editor-help">Библиотека пока пуста.</span>
-            </div>
-            <p class="forge-editor-help">Сохраняются название, seed, параметры, палитра и ручные мазки кисти. Выбранный паттерн загружается в предпросмотр, а копирование изменяет только выбранный материал.</p>
-                  </section>
+                  
                   <section class="ff-card">
                     <div class="ff-card-heading"><div><h3>Игровые правила</h3><p>Механики будущих этапов</p></div><span class="ff-planned-tag">Планируется</span></div>
                     <div class="ff-future-row"><strong>Качество изделия</strong><span>Независимо от типа предмета</span></div>
