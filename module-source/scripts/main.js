@@ -2138,7 +2138,9 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   async _prepareContext(options = {}) {
-    const baseContext = await super._prepareContext(options);
+    const baseContext = typeof super._prepareContext === "function"
+      ? await super._prepareContext(options)
+      : {};
     let privateMapAvailable = false;
     let progressUsers = [];
     let progressPlayers = [];
