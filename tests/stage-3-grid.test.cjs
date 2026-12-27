@@ -1895,6 +1895,28 @@ test("tool patterns normalize safely, remain unique and always contain the impac
   assert.equal(tools[1].pattern.length, 3);
 });
 
+test("repeat-click filtering checks every cell in the player's tool footprint, not only its center", () => {
+  const publicState = grid.sanitizePublicState({
+    openedByMaterial: {
+      iron: { "10,11": { x: 10, y: 11, color: "#ffffff", result: "Found", itemType: "sword" } }
+    }
+  });
+  const footprint = [11 * 100 + 10, 11 * 100 + 9];
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: false, privateGridVisible: false, brushMode: false,
+    publicState, materialId: "iron", x: 10, y: 11, indices: footprint
+  }), false);
+  const completed = grid.setUserProgressCells(
+    grid.normalizePrivateMap({ seed: "repeat-footprint" }, "repeat-footprint"),
+    "player-1", "iron", footprint, "open"
+  ).map;
+  const completeState = grid.buildUserProgressView(completed, "player-1");
+  assert.equal(grid.shouldIgnoreRevealClick({
+    isActiveGM: false, privateGridVisible: false, brushMode: false,
+    publicState: completeState, materialId: "iron", x: 10, y: 11, indices: footprint
+  }), true);
+});
+
 test("player reveal footprint uses the stored profile tool and mastery and clips at board edges", () => {
   const data = {
     tools: [{ id: "custom-cross", name: "Крестовое зубило", pattern: [[0,0],[-1,0],[1,0],[0,-1],[0,1]] }],
@@ -1933,7 +1955,6 @@ test("authenticated player reveal applies server-side mastery and custom tool fo
   const map = runtime.game.settings.get("fantasy-forge", "gmPrivateGridData");
   assert.deepEqual(map.progressByUser["player-1"].iron, expected.indices);
   assert.equal(map.progressByUser["gm-1"], undefined);
-  const applied = runtime.sandbox.window.FantasyForge.diagnostics.getEntriesForExport?.();
   assert.ok(expected.indices.length > 1);
 });
 
