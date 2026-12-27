@@ -1080,3 +1080,10 @@
 }
 
 .fantasy-forge .ff-scene-image-layer img[hidden] { display: none !important; }
+
+.fantasy-forge .ff-board-overlay {
+  position: absolute;
+  transform-origin: top left;
+  pointer-events: none;
+  contain: layout style;
+}
