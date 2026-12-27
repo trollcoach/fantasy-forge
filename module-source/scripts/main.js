@@ -1496,7 +1496,7 @@ function serializeDiagnosticValue(value, depth = 0, seen = new WeakSet()) {
   }
   if (value instanceof Date) return value.toISOString();
   const output = {};
-  const secretKey = /password|token|secret|authorization|api.?key|progressByUser|gmPrivateGrid|privateGridData|seedByMaterial|(^|_)seed($|_)/i;
+  const secretKey = /password|token|secret|authorization|api.?key|progressByUser|gmPrivateGrid|privateGridData|privateGridCache|privateMap|overridesByMaterial|seed/i;
   let count = 0;
   for (const [key, item] of Object.entries(value)) {
     if (count++ >= 60) { output.__truncated__ = true; break; }
