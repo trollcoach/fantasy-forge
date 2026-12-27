@@ -12,6 +12,10 @@ const template = fs.readFileSync(
   path.join(__dirname, "../module-source/templates/grid.hbs"),
   "utf8"
 );
+const manifest = JSON.parse(fs.readFileSync(
+  path.join(__dirname, "../module-source/module.json"),
+  "utf8"
+));
 const sandbox = {
   Hooks: { once() {}, on() {} },
   CONFIG: { queries: {} },
@@ -1300,3 +1304,11 @@ test("non-active GM clicks honor the world-wide GM open scope setting", async ()
   }
 });
 
+
+
+test("visible version badge is populated from the installed module manifest version", () => {
+  assert.match(template, /id="forge-module-version"[^>]*>v\{\{moduleVersion\}\}<\/span>/);
+  assert.match(source, /moduleVersion: game\.modules\?\.get\?\.\(MODULE_ID\)\?\.version/);
+  assert.match(source, /moduleVersion:/);
+  assert.equal(manifest.version, "0.2.19");
+});
