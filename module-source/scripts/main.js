@@ -2050,7 +2050,7 @@ class ForgeGridApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static DEFAULT_OPTIONS = {
     id: "fantasy-forge-grid",
     window: { title: "Кузница — рабочее пространство", resizable: true },
-    position: { width: 1280, height: 860 },
+    position: { width: 1120, height: 780 },
     classes: ["fantasy-forge"]
   };
   static PARTS = { main: { template: "modules/fantasy-forge/templates/grid.hbs" } };
