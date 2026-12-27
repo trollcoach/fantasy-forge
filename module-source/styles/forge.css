@@ -457,3 +457,41 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: .02em;
 }
+
+
+/* v0.2.20: selected-profile actions, material copy and client diagnostics */
+.forge-gm-progress-view #forge-gm-open-scope {
+  min-width: 220px;
+}
+.forge-progress-copy {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  align-items: end;
+  gap: 8px;
+  padding: 9px;
+  margin-top: 10px;
+  border: 1px solid var(--color-border-light-2);
+  border-radius: 6px;
+}
+.forge-progress-copy > strong,
+.forge-progress-copy > p,
+.forge-progress-copy > button {
+  grid-column: 1 / -1;
+}
+.forge-progress-copy label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.forge-progress-copy select {
+  max-width: 100%;
+  min-width: 0;
+}
+.forge-grid-title .forge-diagnostics-export {
+  white-space: normal;
+}
+@media (max-width: 760px) {
+  .forge-gm-progress-view #forge-gm-open-scope {
+    min-width: 0;
+  }
+}
